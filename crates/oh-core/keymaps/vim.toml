@@ -34,6 +34,8 @@ R = "view.rotate.cw"
 
 [global]
 Tab = "ui.toggle_tree"
+F5 = "nav.refresh"
+"Cmd+R" = "nav.refresh"
 "Shift+H" = "ui.toggle_hud"
 F11 = "ui.fullscreen"
 "Cmd+Q" = "app.quit"

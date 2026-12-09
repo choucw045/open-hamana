@@ -214,6 +214,16 @@ impl Vfs {
         Ok(())
     }
 
+    /// Forgets a directory's listing so the next access re-reads it from disk.
+    ///
+    /// Note: the old child records stay in the arena. Refreshing a 20 000-entry
+    /// folder therefore costs a couple of MB each time; worth reusing the slots if
+    /// anyone ever refreshes in a loop, but not worth the complexity yet.
+    pub fn invalidate(&mut self, id: NodeId) {
+        self.recs[id.0 as usize].children = None;
+        self.has_images.remove(&id);
+    }
+
     /// Children of an already-listed directory. Call [`Vfs::ensure_listed`] first.
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         self.recs[id.0 as usize]
@@ -413,6 +423,24 @@ mod tests {
         assert_eq!(v.node(back).name, "sub");
         let back2 = v.adjacent_folder_with_images(back, false).unwrap();
         assert_eq!(v.node(back2).name, "ch1");
+    }
+
+    #[test]
+    fn refreshing_picks_up_a_file_added_behind_our_back() {
+        let td = tempdir().unwrap();
+        testing::tree(td.path(), &["01.png"]);
+        let mut v = Vfs::new(td.path()).unwrap();
+        let root = v.root();
+        v.ensure_listed(root).unwrap();
+        assert_eq!(names(&v, root), ["01.png"]);
+
+        testing::tree(td.path(), &["02.png"]);
+        v.ensure_listed(root).unwrap();
+        assert_eq!(names(&v, root), ["01.png"], "listing is memoised");
+
+        v.invalidate(root);
+        v.ensure_listed(root).unwrap();
+        assert_eq!(names(&v, root), ["01.png", "02.png"]);
     }
 
     #[test]

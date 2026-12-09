@@ -113,6 +113,7 @@ impl Nav {
             Action::NavPrev => self.step_entry(vfs, -1),
             Action::NavEnter => self.enter(vfs),
             Action::NavUp => self.up(vfs),
+            Action::NavRefresh => self.refresh(vfs),
             Action::PageNext => self.page(vfs, true),
             Action::PagePrev => self.page(vfs, false),
             Action::PageFirst => self.edge(vfs, false),
@@ -179,6 +180,23 @@ impl Nav {
 
     /// Turn the page. Only images count, so a folder sitting between two images in the
     /// listing is skipped rather than opened.
+    /// Re-reads the current folder, keeping the cursor on the same *name* — a page
+    /// added or deleted behind our back must not silently shift where you are.
+    fn refresh(&mut self, vfs: &mut Vfs) -> Outcome {
+        let was = self.current(vfs).map(|n| vfs.node(n).name.clone());
+        vfs.invalidate(self.level);
+        let _ = vfs.ensure_listed(self.level);
+        let n = vfs.children(self.level).len();
+        self.cursor = was
+            .and_then(|name| {
+                vfs.children(self.level)
+                    .iter()
+                    .position(|c| vfs.node(*c).name == name)
+            })
+            .unwrap_or_else(|| self.cursor.min(n.saturating_sub(1)));
+        Outcome::FolderChanged
+    }
+
     fn page(&mut self, vfs: &mut Vfs, forward: bool) -> Outcome {
         let images = vfs.images(self.level);
         if images.is_empty() {
@@ -497,6 +515,28 @@ mod tests {
         assert_eq!(nav.apply(&mut v, Action::NavUp), Outcome::Left);
         assert_eq!(v.node(nav.level).name, v.node(root).name);
         assert_eq!(name_at(&nav, &v), "ch2", "cursor lands on the folder we came out of");
+    }
+
+    #[test]
+    fn refresh_keeps_the_cursor_on_the_same_page() {
+        let td = tempdir().unwrap();
+        crate::vfs::testing::tree(td.path(), &["01.png", "02.png", "03.png"]);
+        let mut v = Vfs::new(td.path()).unwrap();
+        let root = v.root();
+        let mut nav = Nav::new(&mut v, root, EndOfFolder::Stop);
+        nav.apply(&mut v, Action::NavNext);
+        assert_eq!(name_at(&nav, &v), "02.png");
+
+        // A page is inserted before the cursor while we are reading.
+        crate::vfs::testing::tree(td.path(), &["015.png"]);
+        assert_eq!(nav.apply(&mut v, Action::NavRefresh), Outcome::FolderChanged);
+        assert_eq!(name_at(&nav, &v), "02.png", "followed the name, not the index");
+        assert_eq!(v.children(nav.level).len(), 4);
+
+        // And if that page disappears, the cursor stays in range.
+        std::fs::remove_file(td.path().join("02.png")).unwrap();
+        nav.apply(&mut v, Action::NavRefresh);
+        assert!(nav.cursor < v.children(nav.level).len());
     }
 
     #[test]
