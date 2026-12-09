@@ -2694,9 +2694,11 @@ dependencies = [
  "anyhow",
  "eframe",
  "egui",
+ "image",
  "oh-core",
  "oh-decode",
  "rfd",
+ "tempfile",
 ]
 
 [[package]]

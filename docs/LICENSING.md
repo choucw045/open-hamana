@@ -24,26 +24,13 @@ but worth a second look case by case.
 These are the ones that can actually bite this specific app. Each is listed with the milestone
 that triggers it.
 
-### RAR / `.cbr` — v1.0 — the real problem
+### Archive formats — not shipped
 
-The **UnRAR source licence is not open source**. It forbids using the code to re-create the RAR
-*compression* algorithm, which fails the OSI definition; Debian classifies it as non-free. Any
-crate that wraps the official unrar sources (`unrar`, `unrar_sys`) carries those terms into the
-build, and they are incompatible with a clean MIT/Apache distribution.
-
-Options, in order of preference:
-
-1. **Shell out** to a `unar` / `unrar` binary the user already has. Nothing is bundled, nothing
-   is linked, no licence travels with our artifacts. Degrades to "rar support unavailable".
-2. Off-by-default cargo feature (`--features rar`), excluded from official release binaries, so
-   only someone building it themselves accepts the terms.
-3. Bundle it — **not acceptable**; it would make the released binary non-redistributable under
-   our own licence.
-
-### 7-Zip / `.cb7` — v1.0
-
-Use the pure-Rust `sevenz-rust` (permissive) rather than linking p7zip, which is LGPL *and*
-includes the RAR module under the unRAR restriction above.
+`.zip`, `.cbz`, `.cbr`, `.7z` and PDF are out of scope, which also keeps the two worst licence
+hazards out of the tree: the **UnRAR source licence is not open source** (it forbids using the
+code to re-create the RAR compressor, which fails the OSI "no field-of-use restriction" test),
+and MuPDF is **AGPL-3.0**, which would force the whole app to AGPL. Neither dependency exists
+here, and `deny.toml` would reject both.
 
 ### PDF — v1.0
 

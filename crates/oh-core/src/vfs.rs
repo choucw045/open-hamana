@@ -1,10 +1,8 @@
 //! The virtual filesystem.
 //!
-//! v0.1 reads directories only, but nothing above this module is allowed to see a
-//! `Path`: callers address [`NodeId`]s. That is the whole reason archive support can
-//! be deferred without a rewrite — a `.cbz` becomes a [`NodeKind::Container`] whose
-//! children are listed from the zip, and navigation, prefetch, resume and the
-//! end-of-folder machine carry on unchanged.
+//! Folders of images on disk. Nothing above this module is allowed to see a `Path`:
+//! callers address [`NodeId`]s, which keeps navigation, prefetch, resume and the
+//! end-of-folder machine free of path handling entirely.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,8 +19,6 @@ pub struct NodeId(pub u32);
 pub enum NodeKind {
     Dir,
     Image,
-    /// An archive or PDF: navigable like a directory. v0.2+.
-    Container,
     Other,
 }
 
@@ -39,7 +35,7 @@ pub struct Node {
 
 impl Node {
     pub fn is_dir(&self) -> bool {
-        matches!(self.kind, NodeKind::Dir | NodeKind::Container)
+        matches!(self.kind, NodeKind::Dir)
     }
     pub fn is_image(&self) -> bool {
         self.kind == NodeKind::Image
@@ -77,7 +73,12 @@ impl Vfs {
         let root = root
             .canonicalize()
             .with_context(|| format!("resolve {}", root.display()))?;
-        let name = normalize_nfc(&root.file_name().unwrap_or(root.as_os_str()).to_string_lossy());
+        let name = normalize_nfc(
+            &root
+                .file_name()
+                .unwrap_or(root.as_os_str())
+                .to_string_lossy(),
+        );
         let rec = Rec {
             node: Node {
                 id: NodeId(0),
@@ -142,7 +143,13 @@ impl Vfs {
             return Ok(());
         }
         let dir = self.path(id);
-        let mut kids: Vec<(String, std::ffi::OsString, NodeKind, u64, Option<SystemTime>)> = vec![];
+        let mut kids: Vec<(
+            String,
+            std::ffi::OsString,
+            NodeKind,
+            u64,
+            Option<SystemTime>,
+        )> = vec![];
 
         match std::fs::read_dir(&dir) {
             Ok(entries) => {
@@ -183,9 +190,9 @@ impl Vfs {
         kids.sort_by(|a, b| {
             let rank = |k: NodeKind| match (grouping, k) {
                 (Grouping::Mixed, _) => 0,
-                (Grouping::DirsFirst, NodeKind::Dir | NodeKind::Container) => 0,
+                (Grouping::DirsFirst, NodeKind::Dir) => 0,
                 (Grouping::DirsFirst, _) => 1,
-                (Grouping::DirsLast, NodeKind::Dir | NodeKind::Container) => 1,
+                (Grouping::DirsLast, NodeKind::Dir) => 1,
                 (Grouping::DirsLast, _) => 0,
             };
             rank(a.2)
@@ -226,10 +233,7 @@ impl Vfs {
 
     /// Children of an already-listed directory. Call [`Vfs::ensure_listed`] first.
     pub fn children(&self, id: NodeId) -> &[NodeId] {
-        self.recs[id.0 as usize]
-            .children
-            .as_deref()
-            .unwrap_or(&[])
+        self.recs[id.0 as usize].children.as_deref().unwrap_or(&[])
     }
 
     pub fn images(&self, dir: NodeId) -> Vec<NodeId> {
@@ -245,10 +249,7 @@ impl Vfs {
             return *v;
         }
         let _ = self.ensure_listed(dir);
-        let v = self
-            .children(dir)
-            .iter()
-            .any(|c| self.node(*c).is_image());
+        let v = self.children(dir).iter().any(|c| self.node(*c).is_image());
         self.has_images.insert(dir, v);
         v
     }
@@ -358,7 +359,10 @@ mod tests {
     use tempfile::tempdir;
 
     fn names(v: &Vfs, dir: NodeId) -> Vec<String> {
-        v.children(dir).iter().map(|c| v.node(*c).name.clone()).collect()
+        v.children(dir)
+            .iter()
+            .map(|c| v.node(*c).name.clone())
+            .collect()
     }
 
     #[test]
@@ -366,7 +370,15 @@ mod tests {
         let td = tempdir().unwrap();
         testing::tree(
             td.path(),
-            &["10.png", "2.png", "1.png", "notes.txt", ".DS_Store", "zz/", "aa/"],
+            &[
+                "10.png",
+                "2.png",
+                "1.png",
+                "notes.txt",
+                ".DS_Store",
+                "zz/",
+                "aa/",
+            ],
         );
         let mut v = Vfs::new(td.path()).unwrap();
         let root = v.root();
@@ -402,7 +414,7 @@ mod tests {
             &[
                 "ch1/01.png",
                 "ch1/02.png",
-                "ch2/empty/",          // no images: must be stepped over
+                "ch2/empty/", // no images: must be stepped over
                 "ch2/sub/01.png",
                 "ch3/01.png",
             ],
@@ -414,10 +426,17 @@ mod tests {
         assert_eq!(v.node(ch1).name, "ch1");
 
         let a = v.adjacent_folder_with_images(ch1, true).unwrap();
-        assert_eq!(v.node(a).name, "sub", "ch2 itself has no images, ch2/empty neither");
+        assert_eq!(
+            v.node(a).name,
+            "sub",
+            "ch2 itself has no images, ch2/empty neither"
+        );
         let b = v.adjacent_folder_with_images(a, true).unwrap();
         assert_eq!(v.node(b).name, "ch3");
-        assert!(v.adjacent_folder_with_images(b, true).is_none(), "end of tree");
+        assert!(
+            v.adjacent_folder_with_images(b, true).is_none(),
+            "end of tree"
+        );
 
         let back = v.adjacent_folder_with_images(b, false).unwrap();
         assert_eq!(v.node(back).name, "sub");

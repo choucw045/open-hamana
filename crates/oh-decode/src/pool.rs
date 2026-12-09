@@ -224,13 +224,21 @@ mod tests {
         let pool = Pool::new(1);
         pool.submit(vec![
             Job {
-                key: Key { id: 0, bucket: 20, rot: 0 },
+                key: Key {
+                    id: 0,
+                    bucket: 20,
+                    rot: 0,
+                },
                 path: bad,
                 fit: Fit::new(32, 32),
                 priority: 0,
             },
             Job {
-                key: Key { id: 1, bucket: 20, rot: 0 },
+                key: Key {
+                    id: 1,
+                    bucket: 20,
+                    rot: 0,
+                },
                 path: paths[0].clone(),
                 fit: Fit::new(32, 32),
                 priority: 1,
@@ -247,7 +255,11 @@ mod tests {
         let (_td, paths) = fixture(40);
         let pool = Pool::new(1);
         let job = |i: usize, pri: u32| Job {
-            key: Key { id: i as u32, bucket: 20, rot: 0 },
+            key: Key {
+                id: i as u32,
+                bucket: 20,
+                rot: 0,
+            },
             path: paths[i].clone(),
             fit: Fit::new(32, 32),
             priority: pri,
@@ -271,7 +283,11 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, p)| Job {
-                    key: Key { id: i as u32, bucket: 20, rot: 0 },
+                    key: Key {
+                        id: i as u32,
+                        bucket: 20,
+                        rot: 0,
+                    },
                     path: p.clone(),
                     fit: Fit::new(32, 32),
                     priority: 0,

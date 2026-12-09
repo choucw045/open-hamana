@@ -1,0 +1,380 @@
+//! Headless UI tests: real key events into the real `App`, through the real keymap,
+//! with the real decode pool, drawn into a real (windowless) egui frame.
+//!
+//! These exist because "the process started" is not evidence that a key does what it
+//! is supposed to do.
+
+use super::*;
+
+use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase};
+use std::time::Instant;
+use tempfile::TempDir;
+
+fn write_png(path: &std::path::Path, w: u32, h: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut img = image::RgbaImage::new(w, h);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = image::Rgba([(x % 255) as u8, (y % 255) as u8, 90, 255]);
+    }
+    img.save(path).unwrap();
+}
+
+fn press(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn wheel(dy: f32) -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, dy),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::default(),
+    }
+}
+
+struct H {
+    app: App,
+    ctx: egui::Context,
+    _lib: TempDir,
+    _cfg: TempDir,
+}
+
+impl H {
+    /// A library of two chapters: three pages and one page.
+    fn new() -> Self {
+        let lib = TempDir::new().unwrap();
+        for n in ["ch1/01.png", "ch1/02.png", "ch1/03.png"] {
+            write_png(&lib.path().join(n), 120, 170);
+        }
+        write_png(&lib.path().join("ch2/01.png"), 120, 170);
+        let cfg = TempDir::new().unwrap();
+        let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+        let mut h = Self {
+            app,
+            ctx: egui::Context::default(),
+            _lib: lib,
+            _cfg: cfg,
+        };
+        h.frame();
+        h
+    }
+
+    fn run(&mut self, events: Vec<Event>) {
+        let ctx = self.ctx.clone();
+        let app = &mut self.app;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 900.0))),
+            max_texture_side: Some(8192),
+            events,
+            ..Default::default()
+        };
+        // run_ui hands over the root Ui, which is exactly what eframe gives App::ui.
+        let mut out = ctx.run_ui(input, |ui| {
+            app.handle_input(ui.ctx());
+            app.draw(ui);
+        });
+        // There is no renderer here to upload them, and epaint refuses to let the
+        // deltas be dropped silently.
+        out.textures_delta.clear();
+    }
+
+    fn frame(&mut self) {
+        self.run(vec![]);
+    }
+
+    fn key(&mut self, k: Key) {
+        self.run(vec![press(k)]);
+    }
+
+    /// Frames until the condition holds, because decoding happens on other threads.
+    fn until(&mut self, what: &str, mut ok: impl FnMut(&App) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if ok(&self.app) {
+                return;
+            }
+            self.frame();
+            std::thread::yield_now();
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
+    fn selected(&self) -> String {
+        self.app
+            .nav
+            .current(&self.app.vfs)
+            .map(|n| self.app.vfs.node(n).name.clone())
+            .unwrap_or_default()
+    }
+
+    fn shown(&self) -> String {
+        self.app
+            .nav
+            .shown()
+            .map(|n| self.app.vfs.node(n).name.clone())
+            .unwrap_or_default()
+    }
+
+    fn level(&self) -> String {
+        self.app.vfs.node(self.app.nav.level).name.clone()
+    }
+
+    /// Right on the first folder, which is where the pages are.
+    fn open_ch1(&mut self) {
+        self.key(Key::ArrowRight);
+        assert_eq!(self.level(), "ch1");
+    }
+}
+
+#[test]
+fn up_and_down_move_the_selection_without_touching_the_viewer() {
+    let mut h = H::new();
+    h.open_ch1();
+    assert_eq!(h.selected(), "01.png");
+    assert_eq!(h.shown(), "", "nothing is on screen until Right says so");
+
+    h.key(Key::ArrowDown);
+    assert_eq!(h.selected(), "02.png");
+    assert_eq!(
+        h.shown(),
+        "",
+        "moving the selection must not display anything"
+    );
+
+    h.key(Key::ArrowDown);
+    assert_eq!(h.selected(), "03.png");
+    assert_eq!(h.shown(), "");
+
+    // Now put one on screen, then move the selection off it again. Right does not
+    // take the arrows away, so Up keeps picking files.
+    h.key(Key::ArrowRight);
+    assert_eq!(h.shown(), "03.png");
+    assert_eq!(
+        h.app.nav.mode,
+        Mode::Browse,
+        "Right must not steal the arrows"
+    );
+    h.key(Key::ArrowUp);
+    h.key(Key::ArrowUp);
+    assert_eq!(h.selected(), "01.png");
+    assert_eq!(h.shown(), "03.png", "the viewer stayed where it was");
+}
+
+#[test]
+fn space_advances_the_displayed_page_and_leaves_the_selection_alone() {
+    let mut h = H::new();
+    h.open_ch1();
+    h.key(Key::ArrowRight); // show 01.png
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowDown);
+    assert_eq!(h.selected(), "03.png");
+    assert_eq!(h.shown(), "01.png");
+
+    h.key(Key::Space);
+    assert_eq!(h.shown(), "02.png", "Space moved the page on screen");
+    assert_eq!(h.selected(), "03.png", "and left the selection alone");
+    assert_eq!(h.app.nav.mode, Mode::Browse, "Space did not steal the keys");
+}
+
+#[test]
+fn one_wheel_flick_turns_exactly_one_page() {
+    let mut h = H::new();
+    h.open_ch1();
+    h.key(Key::ArrowRight);
+    assert_eq!(h.shown(), "01.png");
+
+    h.run(vec![wheel(-60.0)]);
+    h.until("the page to turn", |a| {
+        a.nav.shown().map(|n| a.vfs.node(n).name.clone()) == Some("02.png".into())
+    });
+    // egui smooths one wheel event over several frames; the accumulator and the
+    // cooldown have to absorb that tail instead of throwing three pages.
+    for _ in 0..20 {
+        h.frame();
+    }
+    assert_eq!(h.shown(), "02.png", "a single flick is a single page");
+
+    h.run(vec![wheel(60.0)]);
+    h.until("the page to turn back", |a| {
+        a.nav.shown().map(|n| a.vfs.node(n).name.clone()) == Some("01.png".into())
+    });
+}
+
+#[test]
+fn the_end_of_a_folder_asks_before_moving_on() {
+    let mut h = H::new();
+    h.open_ch1();
+    h.key(Key::ArrowRight);
+    h.key(Key::Space);
+    h.key(Key::Space);
+    assert_eq!(h.shown(), "03.png", "last page of ch1");
+
+    h.key(Key::Space);
+    assert_eq!(h.level(), "ch1", "it did not move on its own");
+    let toast = h
+        .app
+        .toast
+        .as_ref()
+        .map(|(t, _)| t.clone())
+        .unwrap_or_default();
+    assert!(
+        toast.contains("ch2"),
+        "the prompt names the next folder: {toast:?}"
+    );
+    assert!(toast.contains("press again"), "{toast:?}");
+
+    h.key(Key::Space);
+    assert_eq!(h.level(), "ch2", "the second press went");
+    assert_eq!(h.shown(), "01.png");
+}
+
+#[test]
+fn the_viewer_puts_the_page_on_screen() {
+    let mut h = H::new();
+    h.open_ch1();
+    h.key(Key::ArrowRight);
+    h.until("the page to be decoded and uploaded", |a| {
+        !a.textures.is_empty()
+    });
+    let (key, _) = &h.app.textures[0];
+    assert_eq!(
+        key.id,
+        h.app.nav.shown().unwrap().0,
+        "the uploaded texture is the page being shown"
+    );
+    assert!(h.app.failed.is_empty(), "{:?}", h.app.failed);
+}
+
+#[test]
+fn thumbnails_are_requested_for_the_cells_on_screen_and_uploaded() {
+    let mut h = H::new();
+    h.open_ch1();
+    h.key(Key::Tab); // pin the pane so it cannot fade out mid-test
+    h.until("thumbnails for all three pages", |a| a.thumb_tex.len() == 3);
+    assert_eq!(h.app.visible_thumbs.len(), 3);
+    // They are thumbnails, not full pages: a few KB each, not a few MB.
+    assert!(
+        h.app.cache.bytes() < 4 * 1024 * 1024,
+        "cache holds {} bytes",
+        h.app.cache.bytes()
+    );
+}
+
+#[test]
+fn left_climbs_back_out_and_restores_the_selection() {
+    let mut h = H::new();
+    h.key(Key::ArrowDown); // select ch2
+    assert_eq!(h.selected(), "ch2");
+    h.key(Key::ArrowRight);
+    assert_eq!(h.level(), "ch2");
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
+    assert_eq!(h.selected(), "ch2", "back on the folder we came out of");
+}
+
+#[test]
+fn a_rebound_key_takes_effect() {
+    let lib = TempDir::new().unwrap();
+    write_png(&lib.path().join("ch1/01.png"), 60, 80);
+    write_png(&lib.path().join("ch1/02.png"), 60, 80);
+    let cfg = TempDir::new().unwrap();
+    std::fs::write(
+        cfg.path().join("keymap.toml"),
+        "[browse]\nRight = \"nav.enter\"\nN = \"page.next\"\n",
+    )
+    .unwrap();
+
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    h.open_ch1();
+    h.key(Key::ArrowRight);
+    assert_eq!(h.shown(), "01.png");
+    h.key(Key::Space);
+    assert_eq!(h.shown(), "01.png", "Space is not bound in this keymap");
+    h.key(Key::N);
+    assert_eq!(h.shown(), "02.png", "the rebound key is");
+}
+
+#[test]
+fn the_pane_shows_itself_while_you_browse_and_then_gets_out_of_the_way() {
+    let mut h = H::new();
+    assert!(h.app.overlay_alpha() > 0.0, "an arrow key brought it up");
+
+    h.app.overlay_until = Instant::now();
+    h.frame();
+    assert_eq!(h.app.overlay_alpha(), 0.0, "it fades once you stop");
+    assert!(h.app.overlay_rect.is_none());
+    assert!(
+        h.app.visible_thumbs.is_empty(),
+        "a hidden pane decodes nothing"
+    );
+
+    h.key(Key::ArrowDown);
+    assert!(
+        h.app.overlay_alpha() > 0.0,
+        "moving brings it straight back"
+    );
+
+    h.key(Key::Tab);
+    assert!(h.app.overlay_pinned);
+    h.app.overlay_until = Instant::now();
+    assert_eq!(h.app.overlay_alpha(), 1.0, "pinned, so it stays");
+}
+
+#[test]
+fn a_folder_cell_previews_the_first_four_pages_inside_it() {
+    let lib = TempDir::new().unwrap();
+    for n in [
+        "ch1/01.png",
+        "ch1/02.png",
+        "ch1/03.png",
+        "ch1/04.png",
+        "ch1/05.png",
+    ] {
+        write_png(&lib.path().join(n), 60, 84);
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    h.key(Key::Tab); // keep the pane up
+
+    // The root holds one folder, and its cell asks for four tiles, not five.
+    h.until("the folder cell to ask for its preview tiles", |a| {
+        a.visible_thumbs.len() == 4
+    });
+    let boxes: Vec<u32> = h.app.visible_thumbs.iter().map(|(_, b)| *b).collect();
+    assert!(
+        boxes.iter().all(|b| *b == boxes[0]),
+        "all four tiles are the same size"
+    );
+    h.until("the preview tiles to be decoded", |a| {
+        a.thumb_tex.len() == 4
+    });
+
+    // A preview tile is a quarter of a page cell, so it must not reuse a page key.
+    let page_box = (h.app.cfg.thumb_px * h.app.last_dpr) as u32;
+    assert!(
+        boxes[0] < page_box,
+        "{} is not smaller than {page_box}",
+        boxes[0]
+    );
+}

@@ -304,7 +304,11 @@ mod tests {
         fit.rot = 1;
         let d = p.decode_fit(&bytes, fit, Duration::ZERO).unwrap();
         assert_eq!((d.frame.w, d.frame.h), (200, 100));
-        assert_eq!((d.src_w, d.src_h), (200, 100), "src is reported post-rotation");
+        assert_eq!(
+            (d.src_w, d.src_h),
+            (200, 100),
+            "src is reported post-rotation"
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use oh_decode::{Fit, Filter, Pipeline};
+use oh_decode::{Filter, Fit, Pipeline};
 
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
@@ -87,7 +87,9 @@ fn main() -> Result<()> {
     // makes other viewers look soft.
     let (tw, th) = match args.get(1) {
         Some(s) => {
-            let (w, h) = s.split_once('x').context("target must look like 1520x2000")?;
+            let (w, h) = s
+                .split_once('x')
+                .context("target must look like 1520x2000")?;
             (w.parse()?, h.parse()?)
         }
         None => (1520u32, 2000u32),
@@ -140,7 +142,11 @@ fn main() -> Result<()> {
     println!(
         "  {sw}x{sh} -> {fw}x{fh}  (scale {scale:.2}, {}, {})",
         filter.name(),
-        if scale >= 1.0 { "UPSCALING" } else { "downscaling" }
+        if scale >= 1.0 {
+            "UPSCALING"
+        } else {
+            "downscaling"
+        }
     );
     row("read", &stat(reads));
     row("decode", &stat(decodes));

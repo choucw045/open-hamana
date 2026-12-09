@@ -97,6 +97,12 @@ impl Nav {
         self.shown
     }
 
+    /// Focus follows the mouse clicking into one half of the window or the other:
+    /// in the pane the arrows pick files, in the viewer they turn pages.
+    pub fn focus(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
     /// Call once a frame: lets an armed confirmation expire.
     pub fn tick(&mut self) {
         if let Some(a) = &self.armed
@@ -165,9 +171,10 @@ impl Nav {
             self.mode = Mode::Browse;
             Outcome::Entered
         } else {
-            // Right is the only key that puts the selected file on screen.
+            // Right is the only key that puts the selected file on screen -- and it
+            // leaves the keys with the pane, so Up/Down keep picking files instead of
+            // suddenly flipping pages under you.
             self.shown = Some(node);
-            self.mode = Mode::View;
             Outcome::Entered
         }
     }
@@ -392,12 +399,16 @@ mod tests {
 
     /// The selection.
     fn name_at(nav: &Nav, vfs: &Vfs) -> String {
-        nav.current(vfs).map(|n| vfs.node(n).name.clone()).unwrap_or_default()
+        nav.current(vfs)
+            .map(|n| vfs.node(n).name.clone())
+            .unwrap_or_default()
     }
 
     /// What the viewer is showing, which is a different thing.
     fn shown_name(nav: &Nav, vfs: &Vfs) -> String {
-        nav.shown().map(|n| vfs.node(n).name.clone()).unwrap_or_default()
+        nav.shown()
+            .map(|n| vfs.node(n).name.clone())
+            .unwrap_or_default()
     }
 
     #[test]
@@ -411,20 +422,25 @@ mod tests {
         nav.apply(&mut v, Action::NavNext);
         nav.apply(&mut v, Action::NavNext);
         assert_eq!(name_at(&nav, &v), "03.png");
-        assert_eq!(nav.shown(), None, "moving the selection must not display anything");
+        assert_eq!(
+            nav.shown(),
+            None,
+            "moving the selection must not display anything"
+        );
 
-        // Right is what puts it on screen.
+        // Right is what puts it on screen, and it leaves the arrows with the pane.
         nav.apply(&mut v, Action::NavEnter);
         assert_eq!(shown_name(&nav, &v), "03.png");
-        assert_eq!(nav.mode, Mode::View);
+        assert_eq!(nav.mode, Mode::Browse, "Right must not steal the arrows");
 
-        // Back to the pane, and the selection moves on its own again.
-        nav.apply(&mut v, Action::NavUp);
-        assert_eq!(nav.mode, Mode::Browse);
         nav.apply(&mut v, Action::NavPrev);
         nav.apply(&mut v, Action::NavPrev);
         assert_eq!(name_at(&nav, &v), "01.png");
-        assert_eq!(shown_name(&nav, &v), "03.png", "still showing what Right opened");
+        assert_eq!(
+            shown_name(&nav, &v),
+            "03.png",
+            "still showing what Right opened"
+        );
 
         // Space advances the displayed page and leaves the selection alone.
         nav.apply(&mut v, Action::PageNext);
@@ -435,12 +451,16 @@ mod tests {
         // Right always opens the *selection*, wherever the display had wandered to.
         nav.apply(&mut v, Action::NavEnter);
         assert_eq!(shown_name(&nav, &v), "01.png");
-        assert_eq!(nav.mode, Mode::View);
 
-        // And while the viewer has the keys, the selection follows the reading.
+        // And once the viewer has the keys, the selection follows the reading.
+        nav.focus(Mode::View);
         nav.apply(&mut v, Action::PageNext);
         assert_eq!(shown_name(&nav, &v), "02.png");
-        assert_eq!(name_at(&nav, &v), "02.png", "pane tracks what you are reading");
+        assert_eq!(
+            name_at(&nav, &v),
+            "02.png",
+            "pane tracks what you are reading"
+        );
     }
 
     #[test]
@@ -454,12 +474,14 @@ mod tests {
         assert_eq!(name_at(&nav, &v), "ch2");
         assert_eq!(nav.apply(&mut v, Action::NavNext), Outcome::Moved);
         assert_eq!(name_at(&nav, &v), "cover.png");
-        assert_eq!(nav.apply(&mut v, Action::NavNext), Outcome::Blocked, "stops at the end");
+        assert_eq!(
+            nav.apply(&mut v, Action::NavNext),
+            Outcome::Blocked,
+            "stops at the end"
+        );
 
-        // Right on an image opens it; Left comes back to the same entry.
+        // Right on an image shows it without taking the arrows away.
         assert_eq!(nav.apply(&mut v, Action::NavEnter), Outcome::Entered);
-        assert_eq!(nav.mode, Mode::View);
-        assert_eq!(nav.apply(&mut v, Action::NavUp), Outcome::Left);
         assert_eq!(nav.mode, Mode::Browse);
         assert_eq!(name_at(&nav, &v), "cover.png", "cursor stays where it was");
 
@@ -485,7 +507,11 @@ mod tests {
         assert_eq!(nav.page_position(&v), Some((1, 3)));
         nav.apply(&mut v, Action::PageNext);
         nav.apply(&mut v, Action::PageNext);
-        assert_eq!(shown_name(&nav, &v), "03.png", "the folder between pages is skipped");
+        assert_eq!(
+            shown_name(&nav, &v),
+            "03.png",
+            "the folder between pages is skipped"
+        );
         assert_eq!(nav.page_position(&v), Some((3, 3)));
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::Blocked);
     }
@@ -502,7 +528,10 @@ mod tests {
         assert_eq!(shown_name(&nav, &v), "02.png");
 
         // First press arms and does not move.
-        assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::Armed("ch2".into()));
+        assert_eq!(
+            nav.apply(&mut v, Action::PageNext),
+            Outcome::Armed("ch2".into())
+        );
         assert_eq!(shown_name(&nav, &v), "02.png", "still on the last page");
         // Second press goes.
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::FolderChanged);
@@ -519,14 +548,20 @@ mod tests {
         let ch1 = v.children(root)[0];
         let mut nav = Nav::new(&mut v, ch1, EndOfFolder::Confirm);
         // ch1 holds a single page, so the first press is already at the end.
-        assert!(matches!(nav.apply(&mut v, Action::PageNext), Outcome::Armed(_)));
+        assert!(matches!(
+            nav.apply(&mut v, Action::PageNext),
+            Outcome::Armed(_)
+        ));
         assert!(nav.armed.is_some());
 
         nav.apply(&mut v, Action::FitCycle);
         assert!(nav.armed.is_none(), "an unrelated action disarms");
 
         // And turning back cancels a forward arm instead of leaving it primed.
-        assert!(matches!(nav.apply(&mut v, Action::PageNext), Outcome::Armed(_)));
+        assert!(matches!(
+            nav.apply(&mut v, Action::PageNext),
+            Outcome::Armed(_)
+        ));
         nav.apply(&mut v, Action::PagePrev);
         assert!(nav.armed.is_none());
         assert_eq!(v.node(nav.level).name, "ch1", "did not jump");
@@ -591,15 +626,22 @@ mod tests {
         let ch1 = v.children(root)[0];
         let mut nav = Nav::new(&mut v, ch1, EndOfFolder::Confirm);
         nav.apply(&mut v, Action::PageNext);
-        assert_eq!(nav.apply(&mut v, Action::FolderNext), Outcome::FolderChanged);
+        assert_eq!(
+            nav.apply(&mut v, Action::FolderNext),
+            Outcome::FolderChanged
+        );
         assert_eq!(v.node(nav.level).name, "ch2");
 
-        // Space never took the keys, so we are still in the pane and one Left leaves
+        // Nothing took the keys, so we are still in the pane and one Left leaves
         // the folder. The jump cleared the back stack, so it falls back to the parent.
         assert_eq!(nav.mode, Mode::Browse);
         assert_eq!(nav.apply(&mut v, Action::NavUp), Outcome::Left);
         assert_eq!(v.node(nav.level).name, v.node(root).name);
-        assert_eq!(name_at(&nav, &v), "ch2", "cursor lands on the folder we came out of");
+        assert_eq!(
+            name_at(&nav, &v),
+            "ch2",
+            "cursor lands on the folder we came out of"
+        );
     }
 
     #[test]
@@ -614,8 +656,15 @@ mod tests {
 
         // A page is inserted before the cursor while we are reading.
         crate::vfs::testing::tree(td.path(), &["015.png"]);
-        assert_eq!(nav.apply(&mut v, Action::NavRefresh), Outcome::FolderChanged);
-        assert_eq!(name_at(&nav, &v), "02.png", "followed the name, not the index");
+        assert_eq!(
+            nav.apply(&mut v, Action::NavRefresh),
+            Outcome::FolderChanged
+        );
+        assert_eq!(
+            name_at(&nav, &v),
+            "02.png",
+            "followed the name, not the index"
+        );
         assert_eq!(v.children(nav.level).len(), 4);
 
         // And if that page disappears, the cursor stays in range.
@@ -636,7 +685,10 @@ mod tests {
         // Nothing follows "empty" in document order, so forward has nowhere to go...
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::Blocked);
         // ...but backwards finds ch1/sub, the deepest previous folder holding images.
-        assert_eq!(nav.apply(&mut v, Action::PagePrev), Outcome::Armed("sub".into()));
+        assert_eq!(
+            nav.apply(&mut v, Action::PagePrev),
+            Outcome::Armed("sub".into())
+        );
         assert_eq!(nav.apply(&mut v, Action::NavNext), Outcome::Blocked);
         assert_eq!(nav.apply(&mut v, Action::NavUp), Outcome::Left);
         assert_eq!(nav.breadcrumb(&v).len(), 1);

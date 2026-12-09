@@ -203,9 +203,30 @@ mod tests {
     #[test]
     fn a_stale_frame_is_available_while_the_right_one_decodes() {
         let mut c = FrameCache::new(100 * 1024 * 1024);
-        c.insert(Key { id: 7, bucket: 10, rot: 0 }, frame(2));
-        c.insert(Key { id: 7, bucket: 40, rot: 0 }, frame(9));
-        c.insert(Key { id: 8, bucket: 40, rot: 0 }, frame(9));
+        c.insert(
+            Key {
+                id: 7,
+                bucket: 10,
+                rot: 0,
+            },
+            frame(2),
+        );
+        c.insert(
+            Key {
+                id: 7,
+                bucket: 40,
+                rot: 0,
+            },
+            frame(9),
+        );
+        c.insert(
+            Key {
+                id: 8,
+                bucket: 40,
+                rot: 0,
+            },
+            frame(9),
+        );
         let (k, _) = c.any_for_id(7).unwrap();
         assert_eq!(k.bucket, 40, "the largest frame we hold for that page");
         assert!(c.any_for_id(99).is_none());

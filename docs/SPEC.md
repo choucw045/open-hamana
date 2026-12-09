@@ -6,7 +6,7 @@ Decisions locked 2026-12-09. See `PLAN.md` for goals, features and roadmap.
 |---|---|---|
 | 1 | Stack | Pure Rust, no webview |
 | 2 | Platform | macOS first; all OS-specific code behind a thin trait |
-| 3 | Archives | Folders only in v0.1; VFS designed so archives drop in later |
+| 3 | Archives | Out of scope. Folders of images on disk, which is how the library is stored |
 | 4 | Rendering | Decode + resize in Rust, upload as GPU texture |
 
 ## 0. UI toolkit: egui (via eframe + wgpu)
@@ -51,7 +51,7 @@ v0.1 reads folders only, but the UI **never sees a `Path`**. Everything addresse
 pub struct SourceId(u32);
 pub struct NodeId { source: SourceId, idx: u32 }   // idx = per-source arena index
 
-pub enum NodeKind { Dir, Image, Container, Other }  // Container = archive/PDF, v0.2+
+pub enum NodeKind { Dir, Image, Other }
 
 pub struct Node {
     pub id: NodeId,
@@ -65,14 +65,15 @@ pub struct Node {
 pub trait Source: Send + Sync {
     /// Streams children in chunks; must never block the caller for long.
     fn list(&self, dir: NodeId, sink: &mut dyn FnMut(Vec<Node>)) -> Result<()>;
-    /// Whole-file bytes (images are small enough; archives stream internally later).
+    /// Whole-file bytes: images are small enough to read in one go.
     fn read(&self, node: NodeId) -> Result<Vec<u8>>;
     fn display_path(&self, node: NodeId) -> String;   // for status bar / reveal-in-OS
 }
 ```
 
-v0.1 ships one impl, `FsSource`. v0.2 adds `ZipSource` and mounts it *as a child of the node
-that is the archive*, so navigation, keymap, prefetch, resume and the end-of-folder machine all
+There is one impl, `FsSource`. Addressing by node rather than by path keeps the rest of the
+program — navigation, keymap, prefetch, resume and the end-of-folder machine — free of path
+handling; it means another source could be mounted later, but none is planned and all
 work unchanged. This is the only reason archives are cheap to defer.
 
 Image detection: extension allow-list first, then a magic-byte sniff on mismatch (a `.txt`

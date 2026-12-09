@@ -32,8 +32,8 @@ pub enum Action {
     ZoomOut,
     RotateCw,
     RotateCcw,
-    ToggleTree,
-    ToggleThumbs,
+    PinPane,
+    TogglePane,
     ToggleHud,
     ToggleHelp,
     OpenFolder,
@@ -62,8 +62,8 @@ const ACTIONS: &[(&str, Action)] = &[
     ("view.zoom.out", Action::ZoomOut),
     ("view.rotate.cw", Action::RotateCw),
     ("view.rotate.ccw", Action::RotateCcw),
-    ("ui.toggle_tree", Action::ToggleTree),
-    ("ui.toggle_thumbs", Action::ToggleThumbs),
+    ("ui.pin_pane", Action::PinPane),
+    ("ui.toggle_pane", Action::TogglePane),
     ("ui.help", Action::ToggleHelp),
     ("app.open_folder", Action::OpenFolder),
     ("ui.toggle_hud", Action::ToggleHud),
@@ -73,7 +73,11 @@ const ACTIONS: &[(&str, Action)] = &[
 
 impl Action {
     pub fn name(self) -> &'static str {
-        ACTIONS.iter().find(|(_, a)| *a == self).map(|(n, _)| *n).unwrap_or("?")
+        ACTIONS
+            .iter()
+            .find(|(_, a)| *a == self)
+            .map(|(n, _)| *n)
+            .unwrap_or("?")
     }
     pub fn all() -> impl Iterator<Item = (&'static str, Action)> {
         ACTIONS.iter().copied()
@@ -267,7 +271,10 @@ impl Keymap {
 
     /// Mode-specific binding wins; `global` is the fallback.
     pub fn lookup(&self, scope: Scope, chord: &Chord) -> Option<Action> {
-        self.map(scope).get(chord).copied().or_else(|| self.global.get(chord).copied())
+        self.map(scope)
+            .get(chord)
+            .copied()
+            .or_else(|| self.global.get(chord).copied())
     }
 
     /// Every binding in a scope, as (chord, action name), for the shortcuts window.
@@ -303,23 +310,62 @@ mod tests {
     fn default_profile_covers_the_four_arrows_and_space() {
         let km = Keymap::profile("hamana").unwrap();
         // Browse: the model from the original sketch.
-        assert_eq!(km.lookup(Scope::Browse, &Chord::plain("down")), Some(Action::NavNext));
-        assert_eq!(km.lookup(Scope::Browse, &Chord::plain("up")), Some(Action::NavPrev));
-        assert_eq!(km.lookup(Scope::Browse, &Chord::plain("right")), Some(Action::NavEnter));
-        assert_eq!(km.lookup(Scope::Browse, &Chord::plain("left")), Some(Action::NavUp));
-        assert_eq!(km.lookup(Scope::Browse, &Chord::plain("space")), Some(Action::NavEnter));
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("down")),
+            Some(Action::NavNext)
+        );
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("up")),
+            Some(Action::NavPrev)
+        );
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("right")),
+            Some(Action::NavEnter)
+        );
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("left")),
+            Some(Action::NavUp)
+        );
+        // Space is a reading key everywhere: it advances the page on screen, while
+        // Enter is what opens whatever the selection is sitting on.
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("space")),
+            Some(Action::PageNext)
+        );
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("enter")),
+            Some(Action::NavEnter)
+        );
         // View: down/space turn the page, left goes back out a layer.
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("down")), Some(Action::PageNext));
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("space")), Some(Action::PageNext));
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("left")), Some(Action::NavUp));
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("down")),
+            Some(Action::PageNext)
+        );
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("space")),
+            Some(Action::PageNext)
+        );
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("left")),
+            Some(Action::NavUp)
+        );
     }
 
     #[test]
     fn manga_profile_turns_pages_right_to_left() {
         let km = Keymap::profile("manga").unwrap();
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("left")), Some(Action::PageNext));
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("right")), Some(Action::PagePrev));
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("escape")), Some(Action::NavUp));
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("left")),
+            Some(Action::PageNext)
+        );
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("right")),
+            Some(Action::PagePrev)
+        );
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("escape")),
+            Some(Action::NavUp)
+        );
     }
 
     #[test]
@@ -354,7 +400,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.len(), 2, "{w:?}");
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("down")), Some(Action::PageNext));
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("down")),
+            Some(Action::PageNext)
+        );
         assert_eq!(km.lookup(Scope::View, &Chord::plain("up")), None);
     }
 
@@ -363,15 +412,24 @@ mod tests {
         let (km, _) = Keymap::parse(
             r#"
             [global]
-            Tab = "ui.toggle_tree"
+            Tab = "ui.pin_pane"
             Down = "nav.next"
             [view]
             Down = "page.next"
             "#,
         )
         .unwrap();
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("tab")), Some(Action::ToggleTree));
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("down")), Some(Action::PageNext));
-        assert_eq!(km.lookup(Scope::Browse, &Chord::plain("down")), Some(Action::NavNext));
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("tab")),
+            Some(Action::PinPane)
+        );
+        assert_eq!(
+            km.lookup(Scope::View, &Chord::plain("down")),
+            Some(Action::PageNext)
+        );
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("down")),
+            Some(Action::NavNext)
+        );
     }
 }

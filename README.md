@@ -2,12 +2,11 @@
 
 A keyboard-driven, cross-platform viewer for local comic and image collections.
 
-Four arrow keys and the space bar are enough to walk a deeply nested collection of folders and
-archives. The filesystem *is* the library: no import step, no mandatory database, and no moving
+Four arrow keys and the space bar are enough to walk a deeply nested collection of folders.
+The filesystem *is* the library: no import step, no mandatory database, and no moving
 your files around.
 
-> **Status: early, but it works.** Folder browsing, reading, prefetch and resume are in. No
-> archive support yet — see the roadmap.
+> **Status: early, but it works.** Folder browsing, reading, prefetch and resume are in.
 
 ## Run it
 
@@ -34,18 +33,22 @@ Two rules.
 seconds.
 
 **The selection and the page on screen are different things.** `Up`/`Down` pick a file in the
-side pane without disturbing the viewer; `Right` is what puts the selected file on screen.
-`Space` and the wheel are the other half: they advance the *displayed* page and leave your
-selection where you put it. The pane marks both — a filled highlight for the page on screen, a
-ring for the selection.
+pane without disturbing the viewer; `Right` is what puts the selected file on screen — and it
+leaves the arrows with the pane, so `Up`/`Down` keep picking files instead of suddenly flipping
+pages under you. `Space` and the wheel are the other half: they advance the *displayed* page and
+leave your selection where you put it. The pane marks both — a filled highlight for the page on
+screen, a ring for the selection.
 
-| | Side pane has the keys | Viewer has the keys |
+| | Pane has the arrows | Viewer has the arrows |
 |---|---|---|
 | `Up` / `Down` | move the selection | previous / next page |
 | `Right` | open folder, or show the selected page | next page |
 | `Left` | up to the parent, selection restored | back to the pane |
 | `Space` | next page | next page |
-| Wheel | scroll the pane | previous / next page |
+| Wheel | next / previous page (scrolls the pane when the pointer is over it) | previous / next page |
+
+The arrows start with the pane and only move to the viewer when you click the image; clicking
+the pane takes them back.
 
 At the end of a folder the default is *confirm*: one more press shows
 `End of <folder> → next: <folder> (press again to continue)`, and a second press jumps in. One
@@ -71,9 +74,14 @@ Four regions, after the layout of the original:
    position in the folder and the current fit mode.
 2. **Menu bar and toolbar**, along the top: every action is reachable by mouse, and each button
    names its key binding on hover.
-3. **Side pane**, on the left: a thumbnail grid or a plain list, toggled with `V`.
-4. **Viewer**, filling the rest: fit to window / width / height / 1:1, zoom, rotate, drag to
-   pan.
+3. **The pane**, floating over the left of the image: a thumbnail grid *and* a file list side by
+   side, translucent, showing itself while you move around with the arrows and fading out once
+   you stop reading. `Tab` pins it open, `V` hides it altogether.
+4. **Viewer**, filling the whole window underneath: fit to window / width / height / 1:1, zoom,
+   rotate, drag to pan.
+
+A folder's thumbnail is the first four pages inside it in a 2×2 tile, because that says far more
+about a chapter than its name does.
 
 ## Documentation
 
@@ -85,10 +93,10 @@ Four regions, after the layout of the original:
 
 | Milestone | Scope |
 |---|---|
-| **v0.1** ✅ | folder browsing, the navigation model above, JPEG/PNG/GIF/WebP/BMP/TIFF, natural sort, fit modes, zoom, rotation, Lanczos downscale, prefetch, resume, thumbnails, toolbar |
-| **v0.2** | two-page spreads, RTL/LTR reading direction, slideshow, on-disk thumbnail cache, `.zip`/`.cbz` |
+| **v0.1** ✅ | folder browsing, the navigation model above, JPEG/PNG/GIF/WebP/BMP/TIFF, natural sort, fit modes, zoom, rotation, Lanczos downscale, prefetch, resume, the floating pane with folder previews, toolbar |
+| **v0.2** | two-page spreads, RTL/LTR reading direction, slideshow, on-disk thumbnail cache |
 | **v0.3** | bookmarks, hotkey move-to-folder, trash + undo, batch ops, filename filter, duplicate flagging |
-| **v1.0** | `.rar`/`.7z`/PDF, animation, encrypted archives, optional index, i18n (en/ja/zh), signed builds |
+| **v1.0** | animated GIF/WebP, optional index for huge libraries, i18n (en/ja/zh), signed builds |
 
 Built in Rust on [egui](https://github.com/emilk/egui). macOS is the first target; Windows and
 Linux follow, and nothing in the design is macOS-specific.

@@ -6,7 +6,7 @@
 
 A cross-platform (macOS / Windows / Linux) **local comic & image collection inspector**, in the
 spirit of Hamana (Windows, last release 1.48 in 2006, DirectX-based, discontinued): a
-keyboard-driven, zero-friction browser for deeply nested folders of images and archives.
+keyboard-driven, zero-friction browser for deeply nested folders of images.
 
 ### Design principles
 
@@ -15,8 +15,6 @@ keyboard-driven, zero-friction browser for deeply nested folders of images and a
    user's files. Point it at a folder and read.
 3. **Instant.** Page turns must feel free (<16 ms for a cached page). Aggressive prefetch,
    decode off the UI thread, thumbnail cache on disk.
-4. **An archive is a folder.** `.zip/.cbz` (and later `.rar/.cbr`, `.7z`) behave exactly like
-   directories in navigation — same keys, same model.
 5. **Non-destructive by default.** Any file operation (move/rename/delete) is opt-in, visible,
    and undoable where possible.
 6. **Everything rebindable.** Nav is a profile over named actions, not hardcoded keys.
@@ -25,6 +23,8 @@ keyboard-driven, zero-friction browser for deeply nested folders of images and a
 
 - Online sources / downloading / scraping / metadata scraping.
 - Library management as the primary model (tags-first, à la Komga/LANraragi).
+- Archive formats. `.zip`, `.cbz`, `.cbr`, `.7z` and PDF are out of scope: this reads what is
+  on disk as folders of images, which is how the library it was built for is stored.
 - Editing images.
 - Mobile / phone UI.
 
@@ -84,7 +84,6 @@ actions are bindable without a release. Chords and modifiers supported; conflict
 - Folder tree pane + image pane, resizable, pane toggle (`Tab`).
 - Arrow/space/wheel navigation exactly as above, incl. end-of-folder `confirm`.
 - Formats: JPEG, PNG, GIF (static), WebP, BMP, TIFF, AVIF.
-- `.zip` / `.cbz` read as folders (streamed, no extraction to disk).
 - **Natural sort** (`2.jpg` < `10.jpg`), with sort-by name/date/size, asc/desc.
 - Fit modes: fit window / fit width / fit height / 1:1 / free zoom, cycled with one key;
   remembered per session.
@@ -116,15 +115,12 @@ actions are bindable without a release. Chords and modifiers supported; conflict
 
 ### v1.0 — polish & formats
 
-- `.rar/.cbr`, `.7z/.cb7`, `.tar`, nested archives.
 - PDF pages as images.
 - Animated GIF / APNG / animated WebP playback.
-- Password-protected archives (prompt, never stored in plaintext).
 - Per-folder sidecar settings (`.openhamana.json`, opt-in) so direction/offset travel with the book.
 - Optional *index* (SQLite) for instant tree open over 100k-file trees and NAS shares — a cache,
   not a source of truth; app still works with it deleted.
 - i18n (en / ja / zh at minimum — Hamana's own audience), CJK filename and encoding handling
-  (Shift-JIS filenames inside old ZIPs is a real-world must).
 - Theming (dark default), per-OS packaging/signing, auto-update opt-in.
 
 ### Backlog / ideas (explicitly future)
@@ -151,7 +147,7 @@ actions are bindable without a release. Chords and modifiers supported; conflict
 ## 5. Technical spec — DECIDED (2026-12-09)
 
 Pure Rust (egui/eframe + wgpu, no webview) · macOS first · folders only in v0.1 with an
-archive-ready VFS · native decode + Lanczos resize + GPU texture upload.
+node-addressed VFS · native decode + Lanczos resize + GPU texture upload.
 
 Full detail, including crate layout, threading model, cache budgets and v0.1 milestones:
 [SPEC.md](./SPEC.md).
