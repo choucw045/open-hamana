@@ -33,6 +33,10 @@ F = "view.fit.cycle"
 R = "view.rotate.cw"
 
 [global]
+# Next and previous page, whichever half of the window has the arrows. They sit next
+# to each other under your right hand, previous on the left.
+"/" = "page.next"
+"." = "page.prev"
 Tab = "ui.pin_pane"
 F5 = "nav.refresh"
 V = "ui.toggle_pane"

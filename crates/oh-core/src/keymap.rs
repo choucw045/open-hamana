@@ -71,6 +71,14 @@ const ACTIONS: &[(&str, Action)] = &[
     ("app.quit", Action::Quit),
 ];
 
+/// Names this program used to answer to. A keymap.toml on someone's disk outlives a
+/// rename in here, and a binding that silently stops working is worse than an ugly
+/// table. `Action::name` and `--list-actions` only ever show the current name.
+const ALIASES: &[(&str, Action)] = &[
+    ("ui.toggle_tree", Action::PinPane),
+    ("ui.toggle_thumbs", Action::TogglePane),
+];
+
 impl Action {
     pub fn name(self) -> &'static str {
         ACTIONS
@@ -87,7 +95,7 @@ impl Action {
 impl FromStr for Action {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self> {
-        match ACTIONS.iter().find(|(n, _)| *n == s) {
+        match ACTIONS.iter().chain(ALIASES.iter()).find(|(n, _)| *n == s) {
             Some((_, a)) => Ok(*a),
             None => bail!("unknown action `{s}`"),
         }
@@ -122,6 +130,39 @@ impl Chord {
     }
 }
 
+/// The punctuation keys, written either way round. Keys are stored under the names the
+/// windowing layer reports (`slash`), but nobody writes a keymap that way, so `"/"` has
+/// to mean the same thing.
+const SYMBOLS: &[(&str, &str)] = &[
+    ("/", "slash"),
+    (".", "period"),
+    (",", "comma"),
+    (";", "semicolon"),
+    ("'", "quote"),
+    ("[", "openbracket"),
+    ("]", "closebracket"),
+    ("\\", "backslash"),
+    ("-", "minus"),
+    ("=", "equals"),
+    ("`", "backtick"),
+];
+
+fn canonical_key(k: &str) -> String {
+    for (sym, name) in SYMBOLS {
+        if k == *sym {
+            return (*name).to_string();
+        }
+    }
+    k.to_ascii_lowercase()
+}
+
+fn key_symbol(name: &str) -> Option<&'static str> {
+    SYMBOLS
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|(sym, _)| *sym)
+}
+
 impl FromStr for Chord {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self> {
@@ -139,7 +180,10 @@ impl FromStr for Chord {
                     if key.is_some() {
                         bail!("chord `{s}` names more than one key");
                     }
-                    key = Some(k.to_string());
+                    // Match on the untrimmed-but-trimmed part, not the lowercased
+                    // one: `\`` and `'` are case-free anyway, and the table wants
+                    // the character as written.
+                    key = Some(canonical_key(if p.len() == 1 { p } else { k }));
                 }
             }
         }
@@ -163,7 +207,10 @@ impl fmt::Display for Chord {
                 write!(f, "{label}+")?;
             }
         }
-        write!(f, "{}", self.key)
+        match key_symbol(&self.key) {
+            Some(sym) => write!(f, "{sym}"),
+            None => write!(f, "{}", self.key),
+        }
     }
 }
 
@@ -305,6 +352,67 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keymap_written_against_the_old_action_names_still_works() {
+        // These two were renamed after the first release of the pane. Anyone who had
+        // run the app already has them on disk.
+        assert_eq!("ui.toggle_tree".parse::<Action>().unwrap(), Action::PinPane);
+        assert_eq!(
+            "ui.toggle_thumbs".parse::<Action>().unwrap(),
+            Action::TogglePane
+        );
+        // The alias is accepted, never advertised.
+        assert_eq!(Action::PinPane.name(), "ui.pin_pane");
+        assert!(!Action::all().any(|(n, _)| n == "ui.toggle_tree"));
+
+        let (km, warnings) = Keymap::parse("[global]\nTab = \"ui.toggle_tree\"\n").unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            km.lookup(Scope::Browse, &Chord::plain("tab")),
+            Some(Action::PinPane)
+        );
+    }
+
+    #[test]
+    fn punctuation_keys_can_be_written_as_the_character_or_the_name() {
+        for (written, stored) in [("/", "slash"), ("Slash", "slash"), (".", "period")] {
+            assert_eq!(written.parse::<Chord>().unwrap(), Chord::plain(stored));
+        }
+        assert_eq!(
+            "Cmd+/".parse::<Chord>().unwrap(),
+            Chord::new(
+                "slash",
+                Mods {
+                    cmd: true,
+                    ..Default::default()
+                }
+            )
+        );
+        // And the shortcuts window shows the character, not the name.
+        assert_eq!(Chord::plain("slash").to_string(), "/");
+        assert_eq!(Chord::plain("period").to_string(), ".");
+        assert_eq!(Chord::plain("f5").to_string(), "f5");
+    }
+
+    #[test]
+    fn every_profile_turns_pages_in_both_halves_of_the_window() {
+        for p in ["hamana", "manga", "vim"] {
+            let km = Keymap::profile(p).unwrap();
+            for scope in [Scope::Browse, Scope::View] {
+                assert_eq!(
+                    km.lookup(scope, &Chord::plain("slash")),
+                    Some(Action::PageNext),
+                    "{p} / in {scope:?}"
+                );
+                assert_eq!(
+                    km.lookup(scope, &Chord::plain("period")),
+                    Some(Action::PagePrev),
+                    "{p} . in {scope:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn default_profile_covers_the_four_arrows_and_space() {

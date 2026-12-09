@@ -46,6 +46,7 @@ screen, a ring for the selection.
 | `Right` | open folder (first page goes up), or show the selected page | next page |
 | `Left` | up to the parent, selection restored | back to the pane |
 | `Space` | next page | next page |
+| `/` and `.` | next / previous page | next / previous page |
 | Wheel | next / previous page (scrolls the pane when the pointer is over it) | previous / next page |
 
 The arrows start with the pane and only move to the viewer when you click the image; clicking
@@ -57,6 +58,9 @@ key, no dialog, no accidents. The prompt expires after three seconds and is canc
 other key, so a stale confirmation can never fire.
 
 ## Keys are yours
+
+Punctuation can be written either way round — `"/" = "page.next"` and `Slash = "page.next"`
+are the same binding, and the shortcuts window shows the character.
 
 Every binding is a chord mapped to a *named action* in `keymap.toml`, seeded on first run from
 one of three profiles — `hamana` (the table above), `manga` (pages turn right-to-left) and

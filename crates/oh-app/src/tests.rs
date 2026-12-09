@@ -497,3 +497,26 @@ fn the_grid_is_a_grid_and_a_long_name_stays_on_one_line() {
         h.app.pane_label_h
     );
 }
+
+#[test]
+fn slash_and_period_turn_pages_in_either_half_of_the_window() {
+    let mut h = H::new();
+    h.open_ch1();
+    assert_eq!(h.shown(), "01.png");
+    assert_eq!(h.app.nav.mode, Mode::Browse);
+
+    // The pane has the arrows, and these still turn pages.
+    h.key(Key::Slash);
+    assert_eq!(h.shown(), "02.png");
+    assert_eq!(h.selected(), "01.png", "and the selection did not move");
+    h.key(Key::Period);
+    assert_eq!(h.shown(), "01.png");
+
+    // Same keys once the viewer has them.
+    h.app.nav.focus(Mode::View);
+    h.key(Key::Slash);
+    h.key(Key::Slash);
+    assert_eq!(h.shown(), "03.png");
+    h.key(Key::Period);
+    assert_eq!(h.shown(), "02.png");
+}
