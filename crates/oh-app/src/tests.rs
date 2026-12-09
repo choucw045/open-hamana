@@ -583,3 +583,118 @@ fn only_the_arrows_bring_the_pane_up() {
     h.key(Key::Space);
     assert_eq!(h.app.overlay_alpha(), 1.0, "pinned stays up");
 }
+
+/// Coming out of a folder, the cursor belongs on the folder you came out of --
+/// however you got into it, and however you left it.
+#[test]
+fn climbing_back_out_lands_on_the_folder_you_came_from() {
+    let lib = TempDir::new().unwrap();
+    for i in 1..=12 {
+        for p in ["01.png", "02.png"] {
+            write_png(&lib.path().join(format!("ch{i:02}/{p}")), 60, 84);
+        }
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+
+    // Walk down to the sixth chapter and in.
+    for _ in 0..5 {
+        h.key(Key::ArrowDown);
+    }
+    assert_eq!(h.selected(), "ch06");
+    h.key(Key::ArrowRight);
+    assert_eq!(h.level(), "ch06");
+
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.selected(), "ch06", "straight back out");
+
+    // Now the way that has no history to pop: read to the end of ch06 and let the
+    // end-of-folder prompt carry us into ch07.
+    h.key(Key::ArrowRight);
+    h.key(Key::Space);
+    h.key(Key::Space); // arms
+    h.key(Key::Space); // jumps
+    assert_eq!(h.level(), "ch07");
+    h.key(Key::ArrowLeft);
+    assert_eq!(
+        h.selected(),
+        "ch07",
+        "out of the folder we were actually in"
+    );
+
+    // And a second time, to make sure one trip does not poison the next.
+    h.key(Key::ArrowRight);
+    assert_eq!(h.level(), "ch07");
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.selected(), "ch07");
+}
+
+#[test]
+fn climbing_out_works_after_reading_with_the_viewer_focused() {
+    let lib = TempDir::new().unwrap();
+    for i in 1..=12 {
+        for p in ["01.png", "02.png", "03.png"] {
+            write_png(&lib.path().join(format!("ch{i:02}/{p}")), 60, 84);
+        }
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    for _ in 0..5 {
+        h.key(Key::ArrowDown);
+    }
+    h.key(Key::ArrowRight);
+    assert_eq!(h.level(), "ch06");
+
+    // Click the image, read a few pages with the arrows, then climb out.
+    h.app.nav.focus(Mode::View);
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowDown);
+    assert_eq!(h.shown(), "03.png");
+    h.key(Key::ArrowLeft);
+    assert_eq!(
+        h.app.nav.mode,
+        Mode::Browse,
+        "the first Left returns the arrows"
+    );
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
+    assert_eq!(
+        h.selected(),
+        "ch06",
+        "and we are back on the folder we read"
+    );
+
+    // Several jumps forward, then out: the folder we were actually in. Space is
+    // pressed until the folder changes rather than a counted number of times, so the
+    // test does not depend on how many pages each folder holds.
+    h.key(Key::ArrowRight);
+    for want in ["ch07", "ch08", "ch09"] {
+        for _ in 0..20 {
+            h.key(Key::Space);
+            if h.level() == want {
+                break;
+            }
+        }
+        assert_eq!(h.level(), want, "Space did not carry us into {want}");
+    }
+    h.key(Key::ArrowLeft);
+    assert_eq!(
+        h.selected(),
+        "ch09",
+        "out of the folder we were actually in"
+    );
+}
