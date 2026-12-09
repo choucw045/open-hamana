@@ -704,11 +704,10 @@ impl App {
                                 Color32::WHITE,
                             );
                         } else {
-                            ui.painter().rect_filled(
-                                box_rect,
-                                3.0,
-                                Color32::from_gray(34),
-                            );
+                            ui.painter().rect_filled(box_rect, 3.0, Color32::from_gray(34));
+                            // This cell was only just scrolled into view, so its job
+                            // has not been submitted yet; come back next frame.
+                            ui.ctx().request_repaint();
                         }
 
                         let label = Rect::from_min_size(
@@ -1184,6 +1183,11 @@ impl eframe::App for App {
 
         self.request_frames(max_side);
         self.pump_pool(ctx);
+        // egui only draws when something asks it to. Work in flight is such a
+        // reason: without this the pane sits blank until the mouse is moved.
+        if self.pool.pending() > 0 {
+            ctx.request_repaint();
+        }
         self.flush_session(false);
 
         if self.quit {
