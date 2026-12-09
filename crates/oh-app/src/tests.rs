@@ -520,3 +520,66 @@ fn slash_and_period_turn_pages_in_either_half_of_the_window() {
     h.key(Key::Period);
     assert_eq!(h.shown(), "02.png");
 }
+
+#[test]
+fn entering_a_folder_always_starts_at_its_earliest_page() {
+    let lib = TempDir::new().unwrap();
+    // ch1's first entry by name is a subfolder, not a page.
+    write_png(&lib.path().join("ch1/aaa-extras/note.png"), 40, 40);
+    for n in ["ch1/01.png", "ch1/02.png", "ch1/03.png"] {
+        write_png(&lib.path().join(n), 60, 84);
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    h.key(Key::ArrowRight);
+    assert_eq!(h.level(), "ch1");
+    assert_eq!(
+        h.selected(),
+        "aaa-extras",
+        "the cursor is on the first entry, page or not"
+    );
+    assert_eq!(h.shown(), "01.png", "and the earliest page is on screen");
+
+    // Read a way in, leave, come back: page one again, not where we left off.
+    h.key(Key::Slash);
+    h.key(Key::Slash);
+    assert_eq!(h.shown(), "03.png");
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
+    h.key(Key::ArrowRight);
+    assert_eq!(h.shown(), "01.png", "no memory of where we were");
+    assert_eq!(h.selected(), "aaa-extras");
+}
+
+#[test]
+fn only_the_arrows_bring_the_pane_up() {
+    let mut h = H::new();
+    h.open_ch1();
+    assert!(h.app.overlay_alpha() > 0.0, "Right is browsing");
+
+    h.key(Key::Slash);
+    assert_eq!(h.app.overlay_alpha(), 0.0, "turning a page is reading");
+
+    h.key(Key::ArrowDown);
+    assert!(h.app.overlay_alpha() > 0.0, "the arrows bring it back");
+
+    h.key(Key::Space);
+    assert_eq!(h.app.overlay_alpha(), 0.0);
+    h.key(Key::ArrowUp);
+    assert!(h.app.overlay_alpha() > 0.0);
+    h.key(Key::F);
+    assert_eq!(h.app.overlay_alpha(), 0.0, "a fit change is looking");
+
+    // Pinned beats all of it.
+    h.key(Key::Tab);
+    assert_eq!(h.app.overlay_alpha(), 1.0);
+    h.key(Key::Space);
+    assert_eq!(h.app.overlay_alpha(), 1.0, "pinned stays up");
+}

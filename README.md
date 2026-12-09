@@ -35,8 +35,10 @@ seconds.
 **The selection and the page on screen are different things.** `Up`/`Down` pick a file in the
 pane without disturbing the viewer; `Right` is what puts the selected file on screen — and it
 leaves the arrows with the pane, so `Up`/`Down` keep picking files instead of suddenly flipping
-pages under you. Entering a folder puts its first page on screen straight away — or the page
-you left off on, if you have read it before. `Space` and the wheel are the other half: they advance the *displayed* page and
+pages under you. Entering a folder puts its earliest page on screen straight
+away, with the cursor on the first entry in the listing — which, under the default
+grouping, may be a subfolder rather than that page. There is no memory of where you
+were last time: a folder always opens at its beginning. `Space` and the wheel are the other half: they advance the *displayed* page and
 leave your selection where you put it. The pane marks both — a filled highlight for the page on
 screen, a ring for the selection.
 
@@ -80,8 +82,9 @@ Four regions, after the layout of the original:
 2. **Menu bar and toolbar**, along the top: every action is reachable by mouse, and each button
    names its key binding on hover.
 3. **The pane**, floating over the left of the image: a thumbnail grid *and* a file list side by
-   side, translucent, showing itself while you move around with the arrows and fading out once
-   you stop reading. `Tab` pins it open, `V` hides it altogether.
+   side, translucent. The arrows bring it up; any other key is reading or looking, so it gets
+   out of the way at once. The pointer resting on it holds it open, `Tab` pins it, and `V`
+   hides it altogether.
 4. **Viewer**, filling the whole window underneath: fit to window / width / height / 1:1, zoom,
    rotate, drag to pan.
 

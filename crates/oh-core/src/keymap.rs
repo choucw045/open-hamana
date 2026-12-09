@@ -399,7 +399,19 @@ mod tests {
     fn every_profile_turns_pages_in_both_halves_of_the_window() {
         for p in ["hamana", "manga", "vim"] {
             let km = Keymap::profile(p).unwrap();
+            // Fit and rotation act on the page on screen, and the arrows normally sit
+            // with the file list, so those keys have to reach it from there too.
             for scope in [Scope::Browse, Scope::View] {
+                assert_eq!(
+                    km.lookup(scope, &Chord::plain("f")),
+                    Some(Action::FitCycle),
+                    "{p} F in {scope:?}"
+                );
+                assert_eq!(
+                    km.lookup(scope, &Chord::plain("r")),
+                    Some(Action::RotateCw),
+                    "{p} R in {scope:?}"
+                );
                 assert_eq!(
                     km.lookup(scope, &Chord::plain("slash")),
                     Some(Action::PageNext),

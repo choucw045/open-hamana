@@ -200,22 +200,10 @@ impl App {
         let mut vfs = Vfs::new(&root)?;
         vfs.grouping = loaded.config.grouping;
         let root_id = vfs.root();
-        let mut nav = Nav::new(&mut vfs, root_id, loaded.config.end_of_folder);
+        let nav = Nav::new(&mut vfs, root_id, loaded.config.end_of_folder);
 
-        // Resume: put the cursor back on the page we left, by name.
-        if let Some(name) = session.recall(&root)
-            && let Some(pos) = vfs
-                .children(root_id)
-                .iter()
-                .position(|c| vfs.node(*c).name == name)
-        {
-            nav.cursor = pos;
-            let node = vfs.children(root_id)[pos];
-            if vfs.node(node).is_image() {
-                nav.shown = Some(node);
-            }
-        }
-
+        // The folder you had open comes back; the page inside it does not. Entering
+        // a folder always starts at its earliest page.
         let cfg = loaded.config;
         Ok(Self {
             pool: Pool::new(cfg.workers_resolved()),
@@ -471,7 +459,12 @@ impl App {
     // ---- actions --------------------------------------------------------------
 
     fn dispatch(&mut self, action: Action, ctx: &egui::Context) {
-        let was = self.nav.level;
+        match action {
+            // These three are about the pane itself, so they say what happens to it.
+            Action::PinPane | Action::TogglePane | Action::OpenFolder => {}
+            a if Self::browses(a) => self.poke_overlay(),
+            _ => self.hide_overlay(),
+        }
         let outcome = self.nav.apply(&mut self.vfs, action);
         match outcome {
             Outcome::Unhandled(a) => self.app_action(a, ctx),
@@ -488,15 +481,7 @@ impl App {
                 let here = self.vfs.node(self.nav.level).name.clone();
                 self.toast = Some((format!("▸ {here}"), Instant::now()));
             }
-            Outcome::Entered => {
-                // Only arriving in a new folder resumes where you left off. Right on
-                // a file is Entered too, and resuming there would snatch the page you
-                // just asked for straight back off the screen.
-                if self.nav.level != was {
-                    self.resume_into_level();
-                }
-                self.on_cursor_moved();
-            }
+            Outcome::Entered => self.on_cursor_moved(),
             Outcome::Moved | Outcome::Left => self.on_cursor_moved(),
             Outcome::Blocked => {}
         }
@@ -543,6 +528,8 @@ impl App {
 
     fn open_root(&mut self, dir: PathBuf) {
         let Ok(mut vfs) = Vfs::new(&dir) else { return };
+        // A new library: show what is in it.
+        self.poke_overlay();
         vfs.grouping = self.cfg.grouping;
         let root = vfs.root();
         self.nav = Nav::new(&mut vfs, root, self.cfg.end_of_folder);
@@ -567,15 +554,12 @@ impl App {
     }
 
     fn on_cursor_moved(&mut self) {
-        self.poke_overlay();
         self.pan = Vec2::ZERO;
         self.tree_scroll_to = Some(self.nav.cursor);
         self.toast = None;
-        self.remember_position();
     }
 
     fn on_folder_changed(&mut self) {
-        self.poke_overlay();
         self.folder_previews.clear();
         self.pan = Vec2::ZERO;
         self.tree_scroll_to = Some(self.nav.cursor);
@@ -591,41 +575,6 @@ impl App {
         self.thumb_tex.clear();
         self.thumb_order.clear();
         self.failed.clear();
-        self.remember_position();
-    }
-
-    /// Entering a folder on purpose returns you to the page you left in it. Walking
-    /// into it from the previous folder starts at page one, which is what reading on.
-    fn resume_into_level(&mut self) {
-        if self.nav.mode != Mode::Browse {
-            return;
-        }
-        let dir = self.vfs.path(self.nav.level);
-        let Some(name) = self.session.recall(&dir).map(str::to_owned) else {
-            return;
-        };
-        if let Some(pos) = self
-            .vfs
-            .children(self.nav.level)
-            .iter()
-            .position(|c| self.vfs.node(*c).name == name)
-        {
-            self.nav.cursor = pos;
-            // Put the page you left back on screen, not just under the cursor.
-            let node = self.vfs.children(self.nav.level)[pos];
-            if self.vfs.node(node).is_image() {
-                self.nav.shown = Some(node);
-            }
-        }
-    }
-
-    fn remember_position(&mut self) {
-        if let Some(node) = self.nav.shown().or_else(|| self.nav.current(&self.vfs)) {
-            let name = self.vfs.node(node).name.clone();
-            let dir = self.vfs.path(self.nav.level);
-            self.session.remember(&dir, &name);
-            self.session_dirty.get_or_insert_with(Instant::now);
-        }
     }
 
     fn flush_session(&mut self, force: bool) {
@@ -663,6 +612,24 @@ impl App {
 
     fn poke_overlay(&mut self) {
         self.overlay_until = Instant::now() + Duration::from_secs_f32(OVERLAY_SECS);
+    }
+
+    fn hide_overlay(&mut self) {
+        self.overlay_until = Instant::now();
+    }
+
+    /// The pane exists to browse the list with the arrows. Those keys bring it up;
+    /// every other key is reading or looking, so it gets out of the way at once.
+    fn browses(action: Action) -> bool {
+        matches!(
+            action,
+            Action::NavNext
+                | Action::NavPrev
+                | Action::NavEnter
+                | Action::NavUp
+                | Action::FolderNext
+                | Action::FolderPrev
+        )
     }
 
     /// The pane is for finding things, not for looking at them: it shows itself while

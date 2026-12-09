@@ -27,12 +27,14 @@ Left = "nav.up"
 Escape = "nav.up"
 G = "page.first"
 "Shift+G" = "page.last"
+
+[global]
+# Fit, zoom, rotation and folder jumps act on the page that is on screen, so they
+# belong to both halves of the window: the arrows usually sit with the file list.
 "Shift+J" = "folder.next"
 "Shift+K" = "folder.prev"
 F = "view.fit.cycle"
 R = "view.rotate.cw"
-
-[global]
 # Next and previous page, whichever half of the window has the arrows. They sit next
 # to each other under your right hand, previous on the left.
 "/" = "page.next"
