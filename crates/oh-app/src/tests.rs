@@ -282,6 +282,11 @@ fn left_climbs_back_out_and_restores_the_selection() {
     h.key(Key::ArrowLeft);
     assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
     assert_eq!(h.selected(), "ch2", "back on the folder we came out of");
+    assert_eq!(
+        h.shown(),
+        "",
+        "and the viewer shows this level, which holds no pages of its own"
+    );
 }
 
 #[test]

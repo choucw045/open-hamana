@@ -47,9 +47,11 @@ the page keys always turn pages. Neither touches the other.
 | `Shift`+`Up` / `Down` | previous / next folder |
 | `Home` / `End` | first / last page of the folder |
 
-Entering a folder puts its earliest page on screen straight away, with the cursor on the first
-entry in the listing — which, under the default grouping, may be a subfolder rather than that
-page. There is no memory of where you were last time: a folder always opens at its beginning.
+Arriving at a folder — walking in, climbing out, or jumping to the next one — puts *that*
+folder's earliest page on screen, with the cursor on the first entry in its listing, which under
+the default grouping may be a subfolder rather than that page. Climb out to a level that holds
+no pages of its own and the viewer is empty, because you are looking at a list of folders. There
+is no memory of where you were last time: a folder always opens at its beginning.
 
 The pane marks both things — a filled highlight for the page on screen, a ring for the
 selection.

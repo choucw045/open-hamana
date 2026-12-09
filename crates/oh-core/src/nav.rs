@@ -153,7 +153,7 @@ impl Nav {
             // You came here to read it: the first page goes straight on screen. The
             // cursor still starts at the top of the listing, which under the default
             // grouping may be a subfolder rather than that page.
-            self.shown = vfs.images(node).first().copied();
+            self.land(vfs);
             Outcome::Entered
         } else {
             // Right is the only key that puts the selected file on screen -- and it
@@ -168,6 +168,7 @@ impl Nav {
         if let Some((level, cursor)) = self.back.pop() {
             self.level = level;
             self.cursor = cursor;
+            self.land(vfs);
             return Outcome::Left;
         }
         // No history (we arrived here by a folder jump): fall back to the real parent.
@@ -177,7 +178,16 @@ impl Nav {
         let _ = vfs.ensure_listed(parent);
         self.cursor = vfs.index_of(self.level).unwrap_or(0);
         self.level = parent;
+        self.land(vfs);
         Outcome::Left
+    }
+
+    /// Arriving at a folder, in either direction, shows that folder's earliest page --
+    /// and nothing at all if it holds none, which is the honest thing to show when you
+    /// are looking at a list of folders. Leaving the page from the folder you just
+    /// walked out of on screen would say you are somewhere you are not.
+    fn land(&mut self, vfs: &Vfs) {
+        self.shown = vfs.images(self.level).first().copied();
     }
 
     /// Re-reads the current folder, keeping the cursor on the same *name* — a page
@@ -380,6 +390,50 @@ mod tests {
         nav.shown()
             .map(|n| vfs.node(n).name.clone())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn arriving_at_a_folder_shows_that_folders_earliest_page_in_either_direction() {
+        // A root that holds pages of its own as well as a chapter.
+        let (_td, mut v) = fixture(&["00-cover.png", "01-back.png", "ch1/01.png", "ch1/02.png"]);
+        let root = v.root();
+        let mut nav = Nav::new(&mut v, root, EndOfFolder::Confirm);
+
+        // Down to the chapter and in.
+        while name_at(&nav, &v) != "ch1" {
+            assert_ne!(nav.apply(&mut v, Action::NavNext), Outcome::Blocked);
+        }
+        nav.apply(&mut v, Action::NavEnter);
+        assert_eq!(shown_name(&nav, &v), "01.png");
+        nav.apply(&mut v, Action::PageNext);
+        assert_eq!(shown_name(&nav, &v), "02.png");
+
+        // Out again: the root's own earliest page, not the page we were reading.
+        nav.apply(&mut v, Action::NavUp);
+        assert_eq!(v.node(nav.level).name, v.node(root).name);
+        assert_eq!(shown_name(&nav, &v), "00-cover.png");
+        assert_eq!(
+            name_at(&nav, &v),
+            "ch1",
+            "and the cursor is on where we were"
+        );
+    }
+
+    #[test]
+    fn climbing_out_to_a_folder_with_no_pages_shows_nothing() {
+        let (_td, mut v) = fixture(&["ch1/01.png", "ch2/01.png"]);
+        let root = v.root();
+        let mut nav = Nav::new(&mut v, root, EndOfFolder::Confirm);
+        nav.apply(&mut v, Action::NavEnter);
+        assert_eq!(shown_name(&nav, &v), "01.png");
+
+        nav.apply(&mut v, Action::NavUp);
+        assert_eq!(
+            nav.shown(),
+            None,
+            "a list of folders is not a page; showing the last one read would lie \
+             about where you are"
+        );
     }
 
     #[test]
