@@ -26,11 +26,13 @@ const MAX_TEXTURES: usize = 8;
 /// Thumbnails are small, so a whole screenful can stay resident.
 const THUMB_CAP: usize = 320;
 const CELL_PAD: f32 = 5.0;
-const LABEL_H: f32 = 15.0;
+const LABEL_H: f32 = 13.0;
 /// How long the pane stays up after the last time you moved around in it.
 const OVERLAY_SECS: f32 = 2.6;
 const FADE_SECS: f32 = 0.45;
 const LIST_W: f32 = 208.0;
+const MARGIN: f32 = 6.0;
+const GUTTER: f32 = 9.0;
 /// Scroll units that make one page turn. A trackpad flick arrives as a long tail of
 /// small deltas, so without an accumulator and a cooldown one flick throws ten pages.
 const WHEEL_STEP: f32 = 40.0;
@@ -157,6 +159,14 @@ pub struct App {
     overlay_pinned: bool,
     /// Where the pane is, so the wheel can scroll it instead of turning pages.
     overlay_rect: Option<Rect>,
+    /// What the pane actually laid out last frame. Kept so a test can catch a pane
+    /// that has collapsed to a single row or a single endless column.
+    pane_rows: usize,
+    thumb_cols: usize,
+    /// Where the grid actually put its cells, and how tall a filename came out, so a
+    /// test can check the geometry rather than trust the arithmetic above it.
+    pane_cells: Vec<Rect>,
+    pane_label_h: f32,
     show_toolbar: bool,
     show_help: bool,
 
@@ -222,6 +232,10 @@ impl App {
             overlay_until: Instant::now() + Duration::from_secs_f32(OVERLAY_SECS),
             overlay_pinned: false,
             overlay_rect: None,
+            pane_rows: 0,
+            thumb_cols: 0,
+            pane_cells: Vec::new(),
+            pane_label_h: 0.0,
             show_toolbar: cfg.show_toolbar,
             show_help: false,
             fit: cfg.fit,
@@ -685,47 +699,92 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let side = self.cfg.thumb_px;
-        let thumbs_w = (side + CELL_PAD * 2.0) * 2.0 + 18.0;
-        let height = (rect.height() - 16.0).max(80.0);
+        // Two columns of cells, plus room for the scrollbar.
+        let thumbs_w = (side + CELL_PAD * 2.0) * 2.0 + 14.0;
+        let size = vec2(
+            MARGIN * 2.0 + thumbs_w + GUTTER + LIST_W,
+            (rect.height() - 16.0).max(140.0),
+        );
+        // Both halves follow the cursor, so the request has to outlive the first one
+        // to read it.
+        let scroll_to = self.tree_scroll_to.take();
 
-        let out = egui::Area::new(egui::Id::unique("pane-overlay"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min + vec2(8.0, 8.0))
-            .show(&ctx, |ui| {
-                ui.set_opacity(alpha);
-                egui::Frame::NONE
-                    .fill(Color32::from_black_alpha(208))
-                    .inner_margin(6.0)
-                    .show(ui, |ui| {
-                        ui.set_max_height(height);
-                        ui.horizontal_top(|ui| {
-                            ui.allocate_ui(vec2(thumbs_w, height), |ui| self.draw_thumbs(ui));
-                            ui.separator();
-                            ui.allocate_ui(vec2(LIST_W, height), |ui| self.draw_list(ui));
-                        });
-                    });
-            });
-
-        self.overlay_rect = Some(out.response.rect);
-        if out.response.hovered() {
-            // Reaching for it with the mouse counts as using it.
+        // The pointer resting on the pane holds it open, which also means a faded
+        // pane is never under the pointer -- so it can never swallow a click meant
+        // for the image beneath it.
+        let at = rect.min + vec2(8.0, 8.0);
+        let area = Rect::from_min_size(at, size);
+        if ctx.pointer_latest_pos().is_some_and(|p| area.contains(p)) {
             self.poke_overlay();
             ctx.request_repaint();
         }
-        if out.response.clicked() {
-            self.nav.focus(Mode::Browse);
-        }
+        self.overlay_rect = Some(area);
+
+        egui::Area::new(egui::Id::unique("pane-overlay"))
+            // Middle, not Foreground: a menu opened from the toolbar has to come out
+            // on top of the pane, not behind it.
+            .order(egui::Order::Middle)
+            .fixed_pos(at)
+            .show(&ctx, |ui| {
+                ui.set_opacity(alpha);
+                // Pinned to an exact size. An auto-sizing Area reports an unbounded
+                // height and width, and a scroll area asked to lay out rows in
+                // unbounded space collapses to a single row -- which is precisely
+                // what it did.
+                ui.set_min_size(size);
+                ui.set_max_size(size);
+                egui::Frame::NONE
+                    .fill(Color32::from_black_alpha(210))
+                    .show(ui, |ui| {
+                        let full = ui.max_rect();
+                        let inner = full.shrink(MARGIN);
+                        let grid = Rect::from_min_size(inner.min, vec2(thumbs_w, inner.height()));
+                        let list = Rect::from_min_size(
+                            pos2(grid.right() + GUTTER, inner.top()),
+                            vec2(LIST_W, inner.height()),
+                        );
+                        let mut gu = ui.new_child(egui::UiBuilder::new().max_rect(grid));
+                        self.draw_thumbs(&mut gu, scroll_to);
+                        let mut lu = ui.new_child(egui::UiBuilder::new().max_rect(list));
+                        self.draw_list(&mut lu, scroll_to);
+                        ui.painter().vline(
+                            grid.right() + GUTTER / 2.0,
+                            inner.y_range(),
+                            egui::Stroke::new(1.0, Color32::from_white_alpha(26)),
+                        );
+                        ui.advance_cursor_after_rect(full);
+                    });
+            });
+
         if alpha < 1.0 {
             ctx.request_repaint();
         }
     }
 
-    fn draw_list(&mut self, ui: &mut egui::Ui) {
+    /// One line, ellipsised, breaking anywhere -- Japanese filenames have no spaces
+    /// to break at, and a name wrapped onto a second line would be clipped in half.
+    fn one_line(
+        ui: &egui::Ui,
+        text: String,
+        pt: f32,
+        colour: Color32,
+        width: f32,
+        align: egui::Align,
+    ) -> std::sync::Arc<egui::Galley> {
+        let mut job =
+            egui::text::LayoutJob::simple(text, egui::FontId::proportional(pt), colour, width);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.halign = align;
+        ui.painter().layout_job(job)
+    }
+
+    fn draw_list(&mut self, ui: &mut egui::Ui, scroll_to: Option<usize>) {
         let items = self.vfs.children(self.nav.level).to_vec();
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("list")
             .auto_shrink([false, false]);
-        if let Some(row) = self.tree_scroll_to {
+        if let Some(row) = scroll_to {
             let want = (row as f32 * ROW_H) - ui.available_height() / 2.0 + ROW_H / 2.0;
             scroll = scroll.vertical_scroll_offset(want.max(0.0));
         }
@@ -733,12 +792,13 @@ impl App {
         let cursor = self.nav.cursor;
         let mut clicked = None;
         let mut opened = false;
+        let mut rows = 0usize;
 
         scroll.show_rows(ui, ROW_H, items.len(), |ui, range| {
             ui.set_width(ui.available_width());
             for i in range {
+                rows += 1;
                 let node = items[i];
-                let n = self.vfs.node(node);
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), egui::Sense::click());
                 self.draw_marks(ui, rect, i == cursor, Some(node) == shown);
@@ -746,18 +806,23 @@ impl App {
                     ui.painter()
                         .rect_filled(rect, 3.0, Color32::from_white_alpha(12));
                 }
+                let n = self.vfs.node(node);
                 let (icon, colour) = if n.is_dir() {
-                    ("▸", Color32::from_rgb(226, 201, 133))
+                    ("▸", Color32::from_rgb(230, 206, 140))
                 } else {
-                    ("▪", Color32::from_gray(208))
+                    ("▪", Color32::from_gray(206))
                 };
-                let galley = ui.painter().layout_no_wrap(
+                let galley = Self::one_line(
+                    ui,
                     format!("{icon} {}", n.name),
-                    egui::FontId::proportional(11.5),
+                    11.0,
                     colour,
+                    rect.width() - 8.0,
+                    egui::Align::LEFT,
                 );
+                let y = rect.center().y - galley.size().y / 2.0;
                 ui.painter().with_clip_rect(rect).galley(
-                    pos2(rect.left() + 5.0, rect.center().y - galley.size().y / 2.0),
+                    pos2(rect.left() + 5.0, y),
                     galley,
                     colour,
                 );
@@ -770,10 +835,11 @@ impl App {
                 }
             }
         });
+        self.pane_rows = rows;
         self.after_pane_click(clicked, opened);
     }
 
-    fn draw_thumbs(&mut self, ui: &mut egui::Ui) {
+    fn draw_thumbs(&mut self, ui: &mut egui::Ui, scroll_to: Option<usize>) {
         let items = self.vfs.children(self.nav.level).to_vec();
         let dpr = ui.ctx().pixels_per_point();
         self.last_dpr = dpr;
@@ -785,11 +851,12 @@ impl App {
         let cell = vec2(side + CELL_PAD * 2.0, side + LABEL_H + CELL_PAD * 2.0);
         let cols = ((ui.available_width() / cell.x).floor() as usize).max(1);
         let rows = items.len().div_ceil(cols);
+        self.thumb_cols = cols;
 
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("thumbs")
             .auto_shrink([false, false]);
-        if let Some(row) = self.tree_scroll_to.take() {
+        if let Some(row) = scroll_to {
             let want = (row / cols) as f32 * cell.y - ui.available_height() / 2.0 + cell.y / 2.0;
             scroll = scroll.vertical_scroll_offset(want.max(0.0));
         }
@@ -799,6 +866,8 @@ impl App {
         let mut visible: Vec<(NodeId, u32)> = Vec::new();
         let mut clicked = None;
         let mut opened = false;
+        let mut cells: Vec<Rect> = Vec::new();
+        let mut label_h = 0.0f32;
 
         scroll.show_rows(ui, cell.y, rows, |ui, range| {
             ui.set_width(ui.available_width());
@@ -811,6 +880,7 @@ impl App {
                             break;
                         };
                         let (rect, resp) = ui.allocate_exact_size(cell, egui::Sense::click());
+                        cells.push(rect);
                         self.draw_marks(ui, rect.shrink(1.5), i == cursor, Some(node) == shown);
 
                         let b = Rect::from_min_size(
@@ -822,7 +892,7 @@ impl App {
                             if kids.is_empty() {
                                 draw_folder_glyph(ui, b);
                             } else {
-                                // Four pages in a 2×2, which says far more about a
+                                // Four pages in a 2x2, which says far more about a
                                 // folder than its name does.
                                 let g = 2.0;
                                 let t = (b.width() - g) / 2.0;
@@ -847,20 +917,19 @@ impl App {
                             draw_tile(ui, b, self.thumb_texture(ui.ctx(), node, box_px));
                         }
 
-                        let label = Rect::from_min_size(
-                            pos2(rect.left() + 2.0, b.bottom() + 2.0),
-                            vec2(cell.x - 4.0, LABEL_H),
-                        );
-                        let galley = ui.painter().layout(
+                        let galley = Self::one_line(
+                            ui,
                             self.vfs.node(node).name.clone(),
-                            egui::FontId::proportional(9.5),
-                            Color32::from_gray(198),
-                            label.width(),
+                            9.0,
+                            Color32::from_gray(200),
+                            cell.x - 6.0,
+                            egui::Align::Center,
                         );
-                        ui.painter().with_clip_rect(label).galley(
-                            label.min,
+                        label_h = label_h.max(galley.size().y);
+                        ui.painter().galley(
+                            pos2(rect.center().x, b.bottom() + 2.0),
                             galley,
-                            Color32::WHITE,
+                            Color32::from_gray(200),
                         );
 
                         if resp.clicked() {
@@ -876,6 +945,8 @@ impl App {
         });
 
         self.visible_thumbs = visible;
+        self.pane_cells = cells;
+        self.pane_label_h = label_h;
         self.after_pane_click(clicked, opened);
     }
 

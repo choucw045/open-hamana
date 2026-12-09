@@ -378,3 +378,120 @@ fn a_folder_cell_previews_the_first_four_pages_inside_it() {
         boxes[0]
     );
 }
+
+/// The bug the pane shipped with: an auto-sizing Area reports unbounded space, so the
+/// grid put every cell on one endless row and the list showed exactly one entry.
+#[test]
+fn the_pane_lays_out_a_grid_and_a_full_list_not_a_single_row() {
+    let lib = TempDir::new().unwrap();
+    for i in 1..=20 {
+        write_png(&lib.path().join(format!("ch{i:02}/01.png")), 60, 84);
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    h.key(Key::Tab); // pin it open
+    h.frame();
+
+    assert_eq!(h.app.vfs.children(h.app.nav.level).len(), 20);
+    assert_eq!(h.app.thumb_cols, 2, "the grid is two cells wide");
+    assert!(
+        h.app.pane_rows >= 18,
+        "the list laid out only {} of 20 rows",
+        h.app.pane_rows
+    );
+    let r = h.app.overlay_rect.expect("the pane is on screen");
+    assert!(r.height() > 600.0, "the pane is {} tall", r.height());
+    assert!(
+        r.width() < 500.0,
+        "the pane is {} wide, it should not swallow the image",
+        r.width()
+    );
+}
+
+/// Both halves of the pane scroll to the cursor; whichever draws first must not eat
+/// the request.
+#[test]
+fn moving_the_cursor_scrolls_both_halves_of_the_pane() {
+    let lib = TempDir::new().unwrap();
+    for i in 1..=60 {
+        write_png(&lib.path().join(format!("p{i:02}.png")), 40, 56);
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    h.key(Key::Tab);
+    for _ in 0..59 {
+        h.key(Key::ArrowDown);
+    }
+    assert_eq!(h.selected(), "p60.png");
+    h.frame();
+
+    // The last page is in view in both halves, which only happens if both of them
+    // got the scroll request.
+    let ids: Vec<u32> = h.app.visible_thumbs.iter().map(|(n, _)| n.0).collect();
+    let last = h.app.nav.current(&h.app.vfs).unwrap().0;
+    assert!(ids.contains(&last), "the grid did not scroll to the cursor");
+    assert!(h.app.pane_rows > 10, "the list is still collapsed");
+}
+
+/// The other half of the report: every cell landed on one horizontal row, and the
+/// filenames were a mess. Check the geometry the grid actually produced.
+#[test]
+fn the_grid_is_a_grid_and_a_long_name_stays_on_one_line() {
+    let lib = TempDir::new().unwrap();
+    // Real names from the library this was built for: long, Japanese, no spaces to
+    // wrap at, and all sharing a prefix.
+    for i in 1..=6 {
+        write_png(
+            &lib.path().join(format!(
+                "[MM] エッチなお店に行ったら、昔の同級生がいた話 {i}/01.png"
+            )),
+            60,
+            84,
+        );
+    }
+    let cfg = TempDir::new().unwrap();
+    let app = App::new(lib.path().to_path_buf(), cfg.path().to_path_buf()).unwrap();
+    let mut h = H {
+        app,
+        ctx: egui::Context::default(),
+        _lib: lib,
+        _cfg: cfg,
+    };
+    h.frame();
+    h.key(Key::Tab);
+    h.frame();
+
+    let c = h.app.pane_cells.clone();
+    assert_eq!(c.len(), 6, "all six cells were laid out");
+    assert!(c[1].left() > c[0].left(), "the second cell is to the right");
+    assert_eq!(c[0].top(), c[1].top(), "the first two share a row");
+    assert!(
+        c[2].top() > c[0].bottom() - 1.0,
+        "the third cell wrapped onto the next row, not off to the right"
+    );
+    assert_eq!(c[2].left(), c[0].left(), "and back to the first column");
+    assert!(
+        c[4].top() > c[2].top(),
+        "six cells in two columns make three rows"
+    );
+
+    assert!(
+        h.app.pane_label_h <= LABEL_H,
+        "a {}px name does not fit the {LABEL_H}px label strip, so it was clipped",
+        h.app.pane_label_h
+    );
+}
