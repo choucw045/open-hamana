@@ -1,0 +1,13 @@
+[package]
+name = "oh-spike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+image = "0.25.10"
+oh-core = { path = "../oh-core" }
+oh-decode = { path = "../oh-decode" }

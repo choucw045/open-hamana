@@ -140,7 +140,9 @@ resize to viewport bucket → RGBA8 frame`.
 - **EXIF orientation must be applied** (`kamadak-exif`). Phone-camera and some scanner output
   is sideways otherwise, and this is the most common "the app is broken" bug report for viewers.
 - Resize: `fast_image_resize`, Lanczos3, SIMD. This is the whole point of decision 4 — sharp
-  manga linework instead of bilinear mush.
+  manga linework instead of bilinear mush. **The CPU only ever shrinks**: M0 measured a CPU
+  upscale at +29% frame time and +23% cache for no visible gain at 1.12×, so enlargement up to
+  2× is left to the GPU's linear sampling. See [M0-FINDINGS.md](./M0-FINDINGS.md).
 - Viewport **size buckets** (1.25× steps): a window drag must not trigger a re-resize storm.
   Resize to the next bucket up, let the GPU do the last ≤25% with linear sampling.
 
@@ -248,7 +250,7 @@ Measured with `criterion` plus a scripted run over a fixture tree, in CI on macO
 |---|---|
 | < 500 ms cold start to first image | instrumented span, `tracing` |
 | < 16 ms cached page turn | frame-time histogram; the frame must not do IO |
-| < 120 ms uncached 4000×6000 JPEG | criterion bench on the full pipeline |
+| ≤ 120 ms uncached up to 12 MP, ≤ 6.5 ms/MP above | criterion bench on the full pipeline — revised by M0: 24 MP costs 98 ms of single-threaded decode alone |
 | 20 000-file folder, no UI stall | fixture tree; assert no frame > 32 ms during listing |
 | ≤ 512 MB decoded cache | cache accounting assertion + a long walk under a memory probe |
 | zero writes in the collection | run the fixture tree read-only; any write errors out |
@@ -258,8 +260,8 @@ dir, CJK/NFD names, EXIF-rotated JPEGs, a corrupt JPEG, a 0-byte file, a symlink
 
 ## 11. v0.1 milestones
 
-- **M0 — spike (1–2 days).** eframe window, decode one JPEG, Lanczos resize, upload texture,
-  measure against the 120 ms bar. Validates the whole premise before anything is built on it.
+- **M0 — spike. Done.** eframe window, decode, Lanczos resize, texture upload, measured against
+  the bar. Premise holds; two corrections in [M0-FINDINGS.md](./M0-FINDINGS.md).
 - **M1 — VFS + tree pane.** `FsSource`, NFC, natural sort, virtualised list, chunked listing.
 - **M2 — input + nav.** Keymap loading, action dispatch, Browse-mode state machine, back stack.
 - **M3 — View mode.** Fit modes, zoom/pan, rotation, the transform math.

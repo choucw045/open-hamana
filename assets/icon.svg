@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"
+     role="img" aria-label="open-hamana">
+  <title>open-hamana</title>
+  <!-- App-icon lockup: the mark from logo.svg, scaled 8x onto a rounded square.
+       macOS squircle proportions are applied by the packaging step, not here. -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="#17181c"/>
+  <g fill="none" stroke="#f2f3f5" stroke-width="20"
+     stroke-linejoin="round" stroke-linecap="round">
+    <path d="M256 80 L408.4 168 L408.4 344 L256 432 L103.6 344 L103.6 168 Z"/>
+    <path d="M256 256 L103.6 168 M256 256 L408.4 168 M256 256 L256 432"/>
+  </g>
+</svg>

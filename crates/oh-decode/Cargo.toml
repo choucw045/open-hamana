@@ -1,0 +1,13 @@
+[package]
+name = "oh-decode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+fast_image_resize = "6.2.0"
+image = "0.25.10"
+kamadak-exif = "0.6.2"

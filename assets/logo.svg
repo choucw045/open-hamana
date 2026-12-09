@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"
+     fill="none" stroke="currentColor" stroke-width="3"
+     stroke-linejoin="round" stroke-linecap="round"
+     role="img" aria-label="open-hamana">
+  <title>open-hamana</title>
+  <!-- Hollow isometric cube: a regular hexagon (r = 22 about 32,32) plus the three
+       edges that meet at the near corner. Nothing is filled: the box is empty until
+       you point it at a folder. Original artwork, same licence as the project. -->
+  <path d="M32 10 L51.05 21 L51.05 43 L32 54 L12.95 43 L12.95 21 Z"/>
+  <path d="M32 32 L12.95 21 M32 32 L51.05 21 M32 32 L32 54"/>
+</svg>
