@@ -35,14 +35,15 @@ seconds.
 **The selection and the page on screen are different things.** `Up`/`Down` pick a file in the
 pane without disturbing the viewer; `Right` is what puts the selected file on screen — and it
 leaves the arrows with the pane, so `Up`/`Down` keep picking files instead of suddenly flipping
-pages under you. `Space` and the wheel are the other half: they advance the *displayed* page and
+pages under you. Entering a folder puts its first page on screen straight away — or the page
+you left off on, if you have read it before. `Space` and the wheel are the other half: they advance the *displayed* page and
 leave your selection where you put it. The pane marks both — a filled highlight for the page on
 screen, a ring for the selection.
 
 | | Pane has the arrows | Viewer has the arrows |
 |---|---|---|
 | `Up` / `Down` | move the selection | previous / next page |
-| `Right` | open folder, or show the selected page | next page |
+| `Right` | open folder (first page goes up), or show the selected page | next page |
 | `Left` | up to the parent, selection restored | back to the pane |
 | `Space` | next page | next page |
 | Wheel | next / previous page (scrolls the pane when the pointer is over it) | previous / next page |

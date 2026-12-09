@@ -471,6 +471,7 @@ impl App {
     // ---- actions --------------------------------------------------------------
 
     fn dispatch(&mut self, action: Action, ctx: &egui::Context) {
+        let was = self.nav.level;
         let outcome = self.nav.apply(&mut self.vfs, action);
         match outcome {
             Outcome::Unhandled(a) => self.app_action(a, ctx),
@@ -488,7 +489,12 @@ impl App {
                 self.toast = Some((format!("▸ {here}"), Instant::now()));
             }
             Outcome::Entered => {
-                self.resume_into_level();
+                // Only arriving in a new folder resumes where you left off. Right on
+                // a file is Entered too, and resuming there would snatch the page you
+                // just asked for straight back off the screen.
+                if self.nav.level != was {
+                    self.resume_into_level();
+                }
                 self.on_cursor_moved();
             }
             Outcome::Moved | Outcome::Left => self.on_cursor_moved(),

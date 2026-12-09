@@ -138,19 +138,19 @@ fn up_and_down_move_the_selection_without_touching_the_viewer() {
     let mut h = H::new();
     h.open_ch1();
     assert_eq!(h.selected(), "01.png");
-    assert_eq!(h.shown(), "", "nothing is on screen until Right says so");
+    assert_eq!(h.shown(), "01.png", "entering a folder starts reading it");
 
     h.key(Key::ArrowDown);
     assert_eq!(h.selected(), "02.png");
     assert_eq!(
         h.shown(),
-        "",
-        "moving the selection must not display anything"
+        "01.png",
+        "moving the selection left the viewer alone"
     );
 
     h.key(Key::ArrowDown);
     assert_eq!(h.selected(), "03.png");
-    assert_eq!(h.shown(), "");
+    assert_eq!(h.shown(), "01.png");
 
     // Now put one on screen, then move the selection off it again. Right does not
     // take the arrows away, so Up keeps picking files.
@@ -270,10 +270,12 @@ fn thumbnails_are_requested_for_the_cells_on_screen_and_uploaded() {
 #[test]
 fn left_climbs_back_out_and_restores_the_selection() {
     let mut h = H::new();
+    assert_eq!(h.shown(), "", "a folder-only root has nothing to show");
     h.key(Key::ArrowDown); // select ch2
     assert_eq!(h.selected(), "ch2");
     h.key(Key::ArrowRight);
     assert_eq!(h.level(), "ch2");
+    assert_eq!(h.shown(), "01.png", "and its first page is up");
     h.key(Key::ArrowLeft);
     assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
     assert_eq!(h.selected(), "ch2", "back on the folder we came out of");

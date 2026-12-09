@@ -167,7 +167,10 @@ impl Nav {
             self.back.push((self.level, self.cursor));
             self.level = node;
             self.cursor = 0;
-            self.shown = None;
+            // You came here to read it: the first page goes straight on screen. The
+            // cursor still starts at the top of the listing, which under the default
+            // grouping may be a subfolder rather than that page.
+            self.shown = vfs.images(node).first().copied();
             self.mode = Mode::Browse;
             Outcome::Entered
         } else {
@@ -409,6 +412,26 @@ mod tests {
         nav.shown()
             .map(|n| vfs.node(n).name.clone())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn entering_a_folder_puts_its_first_page_on_screen() {
+        let (_td, mut v) = fixture(&["ch1/01.png", "ch1/02.png", "ch2/cover.png"]);
+        let root = v.root();
+        let mut nav = Nav::new(&mut v, root, EndOfFolder::Confirm);
+        assert_eq!(nav.shown(), None, "the root holds no pages of its own");
+
+        nav.apply(&mut v, Action::NavEnter);
+        assert_eq!(v.node(nav.level).name, "ch1");
+        assert_eq!(shown_name(&nav, &v), "01.png", "reading starts immediately");
+        assert_eq!(name_at(&nav, &v), "01.png", "and the cursor is at the top");
+
+        // Out and into the next one: the new folder's first page, not the old one.
+        nav.apply(&mut v, Action::NavUp);
+        nav.apply(&mut v, Action::NavNext);
+        nav.apply(&mut v, Action::NavEnter);
+        assert_eq!(v.node(nav.level).name, "ch2");
+        assert_eq!(shown_name(&nav, &v), "cover.png");
     }
 
     #[test]
