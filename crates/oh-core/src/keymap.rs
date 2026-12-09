@@ -214,24 +214,20 @@ impl fmt::Display for Chord {
     }
 }
 
-/// Which binding table applies. `Global` is consulted last.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scope {
-    Browse,
-    View,
-    Global,
-}
-
+/// One table. There are no modes, so there is nothing for a key to mean twice.
 #[derive(Clone, Default, Debug)]
 pub struct Keymap {
-    browse: HashMap<Chord, Action>,
-    view: HashMap<Chord, Action>,
-    global: HashMap<Chord, Action>,
+    keys: HashMap<Chord, Action>,
 }
 
 pub const PROFILE_HAMANA: &str = include_str!("../keymaps/hamana.toml");
 pub const PROFILE_MANGA: &str = include_str!("../keymaps/manga.toml");
 pub const PROFILE_VIM: &str = include_str!("../keymaps/vim.toml");
+
+/// Sections that are all one table. `browse` and `global` are what the file used to
+/// be split into, back when the arrows meant different things depending on which half
+/// of the window had the focus.
+const SECTIONS: &[&str] = &["keys", "browse", "global"];
 
 impl Keymap {
     pub fn profile(name: &str) -> Result<Self> {
@@ -260,11 +256,7 @@ impl Keymap {
         let mut km = Keymap::default();
         let mut warnings = vec![];
 
-        for (section, scope) in [
-            ("browse", Scope::Browse),
-            ("view", Scope::View),
-            ("global", Scope::Global),
-        ] {
+        for section in SECTIONS {
             let Some(table) = doc.get(section).and_then(|v| v.as_table()) else {
                 continue;
             };
@@ -287,8 +279,7 @@ impl Keymap {
                         continue;
                     }
                 };
-                let map = km.map_mut(scope);
-                if let Some(prev) = map.insert(chord.clone(), action) {
+                if let Some(prev) = km.keys.insert(chord.clone(), action) {
                     warnings.push(format!(
                         "[{section}] {chord} bound twice: {} then {}",
                         prev.name(),
@@ -297,37 +288,30 @@ impl Keymap {
                 }
             }
         }
+
+        // The viewer used to be able to take the arrows, which made Up and Down mean
+        // something different without saying so. That is gone; say what happened to
+        // the bindings rather than applying them where they would surprise.
+        if let Some(view) = doc.get("view").and_then(|v| v.as_table())
+            && !view.is_empty()
+        {
+            warnings.push(format!(
+                "[view] is ignored: there is one set of keys now, and the arrows always \
+                 pick files. Move any of these {} bindings you still want into [keys].",
+                view.len()
+            ));
+        }
         Ok((km, warnings))
     }
 
-    fn map_mut(&mut self, scope: Scope) -> &mut HashMap<Chord, Action> {
-        match scope {
-            Scope::Browse => &mut self.browse,
-            Scope::View => &mut self.view,
-            Scope::Global => &mut self.global,
-        }
+    pub fn lookup(&self, chord: &Chord) -> Option<Action> {
+        self.keys.get(chord).copied()
     }
 
-    fn map(&self, scope: Scope) -> &HashMap<Chord, Action> {
-        match scope {
-            Scope::Browse => &self.browse,
-            Scope::View => &self.view,
-            Scope::Global => &self.global,
-        }
-    }
-
-    /// Mode-specific binding wins; `global` is the fallback.
-    pub fn lookup(&self, scope: Scope, chord: &Chord) -> Option<Action> {
-        self.map(scope)
-            .get(chord)
-            .copied()
-            .or_else(|| self.global.get(chord).copied())
-    }
-
-    /// Every binding in a scope, as (chord, action name), for the shortcuts window.
-    pub fn bindings(&self, scope: Scope) -> Vec<(String, &'static str)> {
+    /// Every binding, as (chord, action name), for the shortcuts window.
+    pub fn bindings(&self) -> Vec<(String, &'static str)> {
         let mut v: Vec<(String, &'static str)> = self
-            .map(scope)
+            .keys
             .iter()
             .map(|(c, a)| (c.to_string(), a.name()))
             .collect();
@@ -335,12 +319,11 @@ impl Keymap {
         v
     }
 
-    /// Chords bound to an action in a scope, for the on-screen help.
-    pub fn chords_for(&self, scope: Scope, action: Action) -> Vec<String> {
+    /// Chords bound to an action, for the on-screen help.
+    pub fn chords_for(&self, action: Action) -> Vec<String> {
         let mut v: Vec<String> = self
-            .map(scope)
+            .keys
             .iter()
-            .chain(self.global.iter())
             .filter(|(_, a)| **a == action)
             .map(|(c, _)| c.to_string())
             .collect();
@@ -368,10 +351,29 @@ mod tests {
 
         let (km, warnings) = Keymap::parse("[global]\nTab = \"ui.toggle_tree\"\n").unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("tab")),
-            Some(Action::PinPane)
-        );
+        assert_eq!(km.lookup(&Chord::plain("tab")), Some(Action::PinPane));
+    }
+
+    #[test]
+    fn the_old_browse_and_global_sections_are_one_table_and_view_is_called_out() {
+        let (km, warnings) = Keymap::parse(
+            r#"
+            [browse]
+            Down = "nav.next"
+            [global]
+            Tab = "ui.pin_pane"
+            [view]
+            Down = "page.next"
+            Space = "page.next"
+            "#,
+        )
+        .unwrap();
+        // The file still works: nothing is lost but the section that would surprise.
+        assert_eq!(km.lookup(&Chord::plain("down")), Some(Action::NavNext));
+        assert_eq!(km.lookup(&Chord::plain("tab")), Some(Action::PinPane));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("[view] is ignored"), "{warnings:?}");
+        assert!(warnings[0].contains('2'), "it says how many: {warnings:?}");
     }
 
     #[test]
@@ -396,96 +398,52 @@ mod tests {
     }
 
     #[test]
-    fn every_profile_turns_pages_in_both_halves_of_the_window() {
+    fn the_arrows_pick_files_in_every_profile_and_never_turn_pages() {
+        // This is the whole model: there is no state in which Up and Down move the
+        // picture. A profile that bound them to pages would be reintroducing the
+        // hidden mode that made reading unpredictable.
         for p in ["hamana", "manga", "vim"] {
             let km = Keymap::profile(p).unwrap();
-            // Fit and rotation act on the page on screen, and the arrows normally sit
-            // with the file list, so those keys have to reach it from there too.
-            for scope in [Scope::Browse, Scope::View] {
-                assert_eq!(
-                    km.lookup(scope, &Chord::plain("f")),
-                    Some(Action::FitCycle),
-                    "{p} F in {scope:?}"
-                );
-                assert_eq!(
-                    km.lookup(scope, &Chord::plain("r")),
-                    Some(Action::RotateCw),
-                    "{p} R in {scope:?}"
-                );
-                assert_eq!(
-                    km.lookup(scope, &Chord::plain("slash")),
-                    Some(Action::PageNext),
-                    "{p} / in {scope:?}"
-                );
-                assert_eq!(
-                    km.lookup(scope, &Chord::plain("period")),
-                    Some(Action::PagePrev),
-                    "{p} . in {scope:?}"
-                );
-            }
+            assert_eq!(
+                km.lookup(&Chord::plain("down")),
+                Some(Action::NavNext),
+                "{p} Down"
+            );
+            assert_eq!(
+                km.lookup(&Chord::plain("up")),
+                Some(Action::NavPrev),
+                "{p} Up"
+            );
+            assert_eq!(
+                km.lookup(&Chord::plain("right")),
+                Some(Action::NavEnter),
+                "{p} Right"
+            );
+            assert_eq!(
+                km.lookup(&Chord::plain("left")),
+                Some(Action::NavUp),
+                "{p} Left"
+            );
+            assert_eq!(
+                km.lookup(&Chord::plain("space")),
+                Some(Action::PageNext),
+                "{p} Space"
+            );
+            assert_eq!(km.lookup(&Chord::plain("f")), Some(Action::FitCycle));
+            assert_eq!(km.lookup(&Chord::plain("r")), Some(Action::RotateCw));
         }
     }
 
     #[test]
-    fn default_profile_covers_the_four_arrows_and_space() {
-        let km = Keymap::profile("hamana").unwrap();
-        // Browse: the model from the original sketch.
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("down")),
-            Some(Action::NavNext)
-        );
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("up")),
-            Some(Action::NavPrev)
-        );
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("right")),
-            Some(Action::NavEnter)
-        );
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("left")),
-            Some(Action::NavUp)
-        );
-        // Space is a reading key everywhere: it advances the page on screen, while
-        // Enter is what opens whatever the selection is sitting on.
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("space")),
-            Some(Action::PageNext)
-        );
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("enter")),
-            Some(Action::NavEnter)
-        );
-        // View: down/space turn the page, left goes back out a layer.
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("down")),
-            Some(Action::PageNext)
-        );
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("space")),
-            Some(Action::PageNext)
-        );
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("left")),
-            Some(Action::NavUp)
-        );
-    }
-
-    #[test]
-    fn manga_profile_turns_pages_right_to_left() {
+    fn manga_turns_pages_right_to_left_on_the_two_page_keys() {
         let km = Keymap::profile("manga").unwrap();
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("left")),
-            Some(Action::PageNext)
-        );
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("right")),
-            Some(Action::PagePrev)
-        );
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("escape")),
-            Some(Action::NavUp)
-        );
+        // The left-hand key of the pair advances, the right-hand one goes back.
+        assert_eq!(km.lookup(&Chord::plain("period")), Some(Action::PageNext));
+        assert_eq!(km.lookup(&Chord::plain("slash")), Some(Action::PagePrev));
+        // And the other way round in the default profile.
+        let h = Keymap::profile("hamana").unwrap();
+        assert_eq!(h.lookup(&Chord::plain("slash")), Some(Action::PageNext));
+        assert_eq!(h.lookup(&Chord::plain("period")), Some(Action::PagePrev));
     }
 
     #[test]
@@ -508,48 +466,40 @@ mod tests {
     }
 
     #[test]
-    fn a_typo_warns_and_keeps_the_rest_working() {
+    fn a_bad_line_warns_and_is_skipped_instead_of_locking_you_out() {
         let (km, w) = Keymap::parse(
             r#"
-            [view]
-            Down = "page.next"
-            Up = "page.prevv"
-            "Cmd+" = "page.next"
+            [keys]
+            Down = "nav.next"
+            Up = "nav.prevv"
+            "Cmd+" = "nav.prev"
             Space = "page.next"
             "#,
         )
         .unwrap();
         assert_eq!(w.len(), 2, "{w:?}");
+        assert_eq!(km.lookup(&Chord::plain("down")), Some(Action::NavNext));
+        assert_eq!(km.lookup(&Chord::plain("up")), None, "the typo was skipped");
         assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("down")),
-            Some(Action::PageNext)
+            km.lookup(&Chord::plain("space")),
+            Some(Action::PageNext),
+            "and the lines after it still loaded"
         );
-        assert_eq!(km.lookup(Scope::View, &Chord::plain("up")), None);
     }
 
     #[test]
-    fn global_is_the_fallback_but_mode_wins() {
-        let (km, _) = Keymap::parse(
+    fn the_same_chord_twice_warns_and_the_last_one_wins() {
+        let (km, w) = Keymap::parse(
             r#"
-            [global]
-            Tab = "ui.pin_pane"
+            [keys]
             Down = "nav.next"
-            [view]
+            [global]
             Down = "page.next"
             "#,
         )
         .unwrap();
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("tab")),
-            Some(Action::PinPane)
-        );
-        assert_eq!(
-            km.lookup(Scope::View, &Chord::plain("down")),
-            Some(Action::PageNext)
-        );
-        assert_eq!(
-            km.lookup(Scope::Browse, &Chord::plain("down")),
-            Some(Action::NavNext)
-        );
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("bound twice"), "{w:?}");
+        assert_eq!(km.lookup(&Chord::plain("down")), Some(Action::PageNext));
     }
 }

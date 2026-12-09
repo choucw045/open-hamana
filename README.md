@@ -27,32 +27,32 @@ quite its navigation model survived onto macOS and Linux. This is a fresh implem
 
 ## The navigation model
 
-Two rules.
+**There are no modes.** A key means one thing, always. That matters more than it sounds: an
+earlier version let a click on the picture hand the arrows to the viewer, and reading became
+unpredictable — sometimes `Up` picked a file, sometimes it changed the page, and nothing on
+screen said which.
 
-**`Left` means out, `Right` means in** — in both modes, which is what makes it learnable in ten
-seconds.
+**`Left` means out, `Right` means in.** That is the whole tree, learnable in ten seconds.
 
-**The selection and the page on screen are different things.** `Up`/`Down` pick a file in the
-pane without disturbing the viewer; `Right` is what puts the selected file on screen — and it
-leaves the arrows with the pane, so `Up`/`Down` keep picking files instead of suddenly flipping
-pages under you. Entering a folder puts its earliest page on screen straight
-away, with the cursor on the first entry in the listing — which, under the default
-grouping, may be a subfolder rather than that page. There is no memory of where you
-were last time: a folder always opens at its beginning. `Space` and the wheel are the other half: they advance the *displayed* page and
-leave your selection where you put it. The pane marks both — a filled highlight for the page on
-screen, a ring for the selection.
+**The selection and the page on screen are different things.** The arrows always pick files;
+the page keys always turn pages. Neither touches the other.
 
-| | Pane has the arrows | Viewer has the arrows |
-|---|---|---|
-| `Up` / `Down` | move the selection | previous / next page |
-| `Right` | open folder (first page goes up), or show the selected page | next page |
-| `Left` | up to the parent, selection restored | back to the pane |
-| `Space` | next page | next page |
-| `/` and `.` | next / previous page | next / previous page |
-| Wheel | next / previous page (scrolls the pane when the pointer is over it) | previous / next page |
+| | |
+|---|---|
+| `Up` / `Down` | move the selection in the pane, never the picture |
+| `Right` | enter the folder, or put the selected file on screen |
+| `Left` | up to the parent, with the cursor on the folder you came out of |
+| `Space`, `/`, `.` | turn the page that is showing, leaving the selection alone |
+| Wheel | the same, unless the pointer is over the pane, which it then scrolls |
+| `Shift`+`Up` / `Down` | previous / next folder |
+| `Home` / `End` | first / last page of the folder |
 
-The arrows start with the pane and only move to the viewer when you click the image; clicking
-the pane takes them back.
+Entering a folder puts its earliest page on screen straight away, with the cursor on the first
+entry in the listing — which, under the default grouping, may be a subfolder rather than that
+page. There is no memory of where you were last time: a folder always opens at its beginning.
+
+The pane marks both things — a filled highlight for the page on screen, a ring for the
+selection.
 
 At the end of a folder the default is *confirm*: one more press shows
 `End of <folder> → next: <folder> (press again to continue)`, and a second press jumps in. One
@@ -64,10 +64,11 @@ other key, so a stale confirmation can never fire.
 Punctuation can be written either way round — `"/" = "page.next"` and `Slash = "page.next"`
 are the same binding, and the shortcuts window shows the character.
 
-Every binding is a chord mapped to a *named action* in `keymap.toml`, seeded on first run from
-one of three profiles — `hamana` (the table above), `manga` (pages turn right-to-left) and
-`vim` (`hjkl`). Press `F1` for the full list, including whatever you have rebound. A typo in
-the file warns and is skipped rather than locking you out.
+Every binding is a chord mapped to a *named action* in one `[keys]` table in `keymap.toml`,
+seeded on first run from one of three profiles — `hamana` (the table above), `manga` (the two
+page keys swap, so the left-hand one advances) and `vim` (`hjkl`). Press `F1` for the full list,
+including whatever you have rebound. A typo in the file warns and is skipped rather than
+locking you out.
 
 On macOS the files live in `~/Library/Application Support/open-hamana/`:
 `config.toml`, `keymap.toml` and `session.json`. Delete any of them and sane defaults come
@@ -101,7 +102,7 @@ about a chapter than its name does.
 
 | Milestone | Scope |
 |---|---|
-| **v0.1** ✅ | folder browsing, the navigation model above, JPEG/PNG/GIF/WebP/BMP/TIFF, natural sort, fit modes, zoom, rotation, Lanczos downscale, prefetch, resume, the floating pane with folder previews, toolbar |
+| **v0.1** ✅ | folder browsing, the navigation model above, JPEG/PNG/GIF/WebP/BMP/TIFF, natural sort, fit modes, zoom, rotation, Lanczos downscale, prefetch, the floating pane with folder previews, toolbar |
 | **v0.2** | two-page spreads, RTL/LTR reading direction, slideshow, on-disk thumbnail cache |
 | **v0.3** | bookmarks, hotkey move-to-folder, trash + undo, batch ops, filename filter, duplicate flagging |
 | **v1.0** | animated GIF/WebP, optional index for huge libraries, i18n (en/ja/zh), signed builds |

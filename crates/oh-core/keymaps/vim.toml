@@ -1,50 +1,39 @@
 # "vim" key profile: hjkl for the four directions, g/G for first/last page.
+#
+# There are no modes: j and k always pick files, l shows the selection, h goes up a
+# layer, and Space, / and . turn the page that is showing.
 
-[browse]
+[keys]
 J = "nav.next"
 K = "nav.prev"
 L = "nav.enter"
 H = "nav.up"
-Enter = "nav.enter"
-Space = "page.next"
 Down = "nav.next"
 Up = "nav.prev"
 Right = "nav.enter"
 Left = "nav.up"
-G = "page.first"
-"Shift+G" = "page.last"
-
-[view]
-J = "page.next"
-K = "page.prev"
-L = "page.next"
-H = "nav.up"
-Space = "page.next"
-Down = "page.next"
-Up = "page.prev"
-Right = "page.next"
-Left = "nav.up"
+Enter = "nav.enter"
 Escape = "nav.up"
-G = "page.first"
-"Shift+G" = "page.last"
 
-[global]
-# Fit, zoom, rotation and folder jumps act on the page that is on screen, so they
-# belong to both halves of the window: the arrows usually sit with the file list.
-"Shift+J" = "folder.next"
-"Shift+K" = "folder.prev"
-F = "view.fit.cycle"
-R = "view.rotate.cw"
-# Next and previous page, whichever half of the window has the arrows. They sit next
-# to each other under your right hand, previous on the left.
+Space = "page.next"
 "/" = "page.next"
 "." = "page.prev"
+G = "page.first"
+"Shift+G" = "page.last"
+"Shift+J" = "folder.next"
+"Shift+K" = "folder.prev"
+
+F = "view.fit.cycle"
+R = "view.rotate.cw"
+Plus = "view.zoom.in"
+Minus = "view.zoom.out"
+
 Tab = "ui.pin_pane"
-F5 = "nav.refresh"
 V = "ui.toggle_pane"
-F1 = "ui.help"
-"Cmd+O" = "app.open_folder"
-"Cmd+R" = "nav.refresh"
 "Shift+H" = "ui.toggle_hud"
+F1 = "ui.help"
+F5 = "nav.refresh"
 F11 = "ui.fullscreen"
+"Cmd+R" = "nav.refresh"
+"Cmd+O" = "app.open_folder"
 "Cmd+Q" = "app.quit"

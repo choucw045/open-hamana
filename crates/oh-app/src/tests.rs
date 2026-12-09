@@ -29,6 +29,15 @@ fn press(key: Key) -> Event {
     }
 }
 
+fn button(p: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    }
+}
+
 fn wheel(dy: f32) -> Event {
     Event::MouseWheel {
         unit: MouseWheelUnit::Point,
@@ -156,11 +165,6 @@ fn up_and_down_move_the_selection_without_touching_the_viewer() {
     // take the arrows away, so Up keeps picking files.
     h.key(Key::ArrowRight);
     assert_eq!(h.shown(), "03.png");
-    assert_eq!(
-        h.app.nav.mode,
-        Mode::Browse,
-        "Right must not steal the arrows"
-    );
     h.key(Key::ArrowUp);
     h.key(Key::ArrowUp);
     assert_eq!(h.selected(), "01.png");
@@ -180,7 +184,6 @@ fn space_advances_the_displayed_page_and_leaves_the_selection_alone() {
     h.key(Key::Space);
     assert_eq!(h.shown(), "02.png", "Space moved the page on screen");
     assert_eq!(h.selected(), "03.png", "and left the selection alone");
-    assert_eq!(h.app.nav.mode, Mode::Browse, "Space did not steal the keys");
 }
 
 #[test]
@@ -499,26 +502,20 @@ fn the_grid_is_a_grid_and_a_long_name_stays_on_one_line() {
 }
 
 #[test]
-fn slash_and_period_turn_pages_in_either_half_of_the_window() {
+fn slash_and_period_turn_pages_and_leave_the_selection_alone() {
     let mut h = H::new();
     h.open_ch1();
     assert_eq!(h.shown(), "01.png");
-    assert_eq!(h.app.nav.mode, Mode::Browse);
 
-    // The pane has the arrows, and these still turn pages.
     h.key(Key::Slash);
     assert_eq!(h.shown(), "02.png");
     assert_eq!(h.selected(), "01.png", "and the selection did not move");
-    h.key(Key::Period);
-    assert_eq!(h.shown(), "01.png");
-
-    // Same keys once the viewer has them.
-    h.app.nav.focus(Mode::View);
-    h.key(Key::Slash);
     h.key(Key::Slash);
     assert_eq!(h.shown(), "03.png");
     h.key(Key::Period);
-    assert_eq!(h.shown(), "02.png");
+    h.key(Key::Period);
+    assert_eq!(h.shown(), "01.png");
+    assert_eq!(h.selected(), "01.png");
 }
 
 #[test]
@@ -637,7 +634,7 @@ fn climbing_back_out_lands_on_the_folder_you_came_from() {
 }
 
 #[test]
-fn climbing_out_works_after_reading_with_the_viewer_focused() {
+fn climbing_out_works_after_reading_a_way_into_a_folder() {
     let lib = TempDir::new().unwrap();
     for i in 1..=12 {
         for p in ["01.png", "02.png", "03.png"] {
@@ -659,17 +656,11 @@ fn climbing_out_works_after_reading_with_the_viewer_focused() {
     h.key(Key::ArrowRight);
     assert_eq!(h.level(), "ch06");
 
-    // Click the image, read a few pages with the arrows, then climb out.
-    h.app.nav.focus(Mode::View);
-    h.key(Key::ArrowDown);
-    h.key(Key::ArrowDown);
+    // Read a few pages, then climb out in one press -- there is no focus to hand
+    // back first.
+    h.key(Key::Slash);
+    h.key(Key::Slash);
     assert_eq!(h.shown(), "03.png");
-    h.key(Key::ArrowLeft);
-    assert_eq!(
-        h.app.nav.mode,
-        Mode::Browse,
-        "the first Left returns the arrows"
-    );
     h.key(Key::ArrowLeft);
     assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
     assert_eq!(
@@ -697,4 +688,47 @@ fn climbing_out_works_after_reading_with_the_viewer_focused() {
         "ch09",
         "out of the folder we were actually in"
     );
+}
+
+/// Reported from real use: "sometimes, while reading, Up and Down change the image".
+/// One stray click on the picture handed the arrows to the viewer, and nothing on
+/// screen said so -- which is why it looked intermittent. There is no focus to hand
+/// over now, so this holds whatever the mouse does.
+#[test]
+fn clicking_the_picture_never_turns_the_arrows_into_page_keys() {
+    let mut h = H::new();
+    h.open_ch1();
+    assert_eq!(h.shown(), "01.png");
+    assert_eq!(h.selected(), "01.png");
+
+    // A real mouse presses in one frame and releases in a later one; both in the same
+    // frame is not a click at all, which is how this hid from the first attempt.
+    let p = pos2(900.0, 500.0); // well clear of the pane at the left edge
+    h.run(vec![Event::PointerMoved(p)]);
+    h.run(vec![button(p, true)]);
+    h.run(vec![button(p, false)]);
+
+    h.key(Key::ArrowDown);
+    assert_eq!(
+        h.shown(),
+        "01.png",
+        "a click on the picture must not make Down turn the page"
+    );
+    assert_eq!(h.selected(), "02.png", "Down still picks the next file");
+
+    h.key(Key::ArrowDown);
+    assert_eq!(h.selected(), "03.png");
+    assert_eq!(h.shown(), "01.png");
+
+    // And dragging the picture around does not change it either.
+    h.run(vec![button(p, true)]);
+    h.run(vec![Event::PointerMoved(pos2(820.0, 430.0))]);
+    h.run(vec![button(pos2(820.0, 430.0), false)]);
+    h.key(Key::ArrowUp);
+    assert_eq!(h.selected(), "02.png");
+    assert_eq!(h.shown(), "01.png");
+
+    // One Left still leaves the folder: there is no focus to give back first.
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.level(), h.app.vfs.node(h.app.vfs.root()).name);
 }

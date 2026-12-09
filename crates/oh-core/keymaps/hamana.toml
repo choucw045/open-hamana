@@ -1,35 +1,33 @@
 # open-hamana default key profile.
 #
-# One rule: Left means out / up a layer, Right means in / forward -- in both modes.
+# There are no modes. The arrows always pick files in the pane, Right puts the
+# selection on screen, Left goes up a layer, and Space, / and . turn the page that is
+# showing. Nothing you click changes what a key does.
+#
 # Every line is "chord = action". Run with --list-actions to see every action name.
 # Modifiers: Ctrl, Alt (Option), Shift, Cmd. Example: "Cmd+Shift+Right" = "page.last"
+# Punctuation can be written either way round: "/" and Slash are the same key.
 
-[browse]
+[keys]
+# Moving around the list.
 Down = "nav.next"
 Up = "nav.prev"
 Right = "nav.enter"
 Left = "nav.up"
 Enter = "nav.enter"
-Space = "page.next"
-Home = "page.first"
-End = "page.last"
-
-[view]
-Down = "page.next"
-Up = "page.prev"
-Space = "page.next"
-Right = "page.next"
-Left = "nav.up"
 Escape = "nav.up"
 Backspace = "nav.up"
+
+# Turning the page that is on screen. These never move the selection.
+Space = "page.next"
+"/" = "page.next"
+"." = "page.prev"
 Home = "page.first"
 End = "page.last"
-
-[global]
-# Fit, zoom, rotation and folder jumps act on the page that is on screen, so they
-# belong to both halves of the window: the arrows usually sit with the file list.
 "Shift+Down" = "folder.next"
 "Shift+Up" = "folder.prev"
+
+# The page itself.
 F = "view.fit.cycle"
 "Cmd+0" = "view.fit.window"
 "Cmd+1" = "view.fit.actual"
@@ -39,16 +37,14 @@ Plus = "view.zoom.in"
 Minus = "view.zoom.out"
 R = "view.rotate.cw"
 "Shift+R" = "view.rotate.ccw"
-# Next and previous page, whichever half of the window has the arrows. They sit next
-# to each other under your right hand, previous on the left.
-"/" = "page.next"
-"." = "page.prev"
+
+# The window.
 Tab = "ui.pin_pane"
-F5 = "nav.refresh"
 V = "ui.toggle_pane"
-F1 = "ui.help"
-"Cmd+O" = "app.open_folder"
-"Cmd+R" = "nav.refresh"
 H = "ui.toggle_hud"
+F1 = "ui.help"
+F5 = "nav.refresh"
 F11 = "ui.fullscreen"
+"Cmd+R" = "nav.refresh"
+"Cmd+O" = "app.open_folder"
 "Cmd+Q" = "app.quit"

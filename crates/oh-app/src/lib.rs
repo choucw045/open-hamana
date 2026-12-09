@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Stroke, Vec2, pos2, vec2};
 use oh_core::config::{self, Config, FitMode};
-use oh_core::keymap::{Action, Chord, Keymap, Mods, Scope};
-use oh_core::nav::{Mode, Nav, Outcome};
+use oh_core::keymap::{Action, Chord, Keymap, Mods};
+use oh_core::nav::{Nav, Outcome};
 use oh_core::session::Session;
 use oh_core::vfs::{NodeId, Vfs};
 use oh_decode::cache::{FrameCache, Key, bucket_for};
@@ -251,13 +251,6 @@ impl App {
             session,
             config_dir,
         })
-    }
-
-    fn scope(&self) -> Scope {
-        match self.nav.mode {
-            Mode::Browse => Scope::Browse,
-            Mode::View => Scope::View,
-        }
     }
 
     // ---- decoding -------------------------------------------------------------
@@ -926,7 +919,6 @@ impl App {
     fn after_pane_click(&mut self, clicked: Option<usize>, opened: bool) {
         if let Some(i) = clicked {
             self.nav.cursor = i;
-            self.nav.focus(Mode::Browse);
             self.poke_overlay();
         }
         // A single click selects; it takes a double click (or Right) to display.
@@ -938,8 +930,7 @@ impl App {
     // ---- menu bar and toolbar ---------------------------------------------------
 
     fn tool(&mut self, ui: &mut egui::Ui, label: &str, action: Action, tip: &str) {
-        let scope = self.scope();
-        let chords = self.keymap.chords_for(scope, action);
+        let chords = self.keymap.chords_for(action);
         let hint = if chords.is_empty() {
             tip.to_string()
         } else {
@@ -955,8 +946,7 @@ impl App {
     }
 
     fn menu_item(&mut self, ui: &mut egui::Ui, label: &str, action: Action) {
-        let scope = self.scope();
-        let chords = self.keymap.chords_for(scope, action);
+        let chords = self.keymap.chords_for(action);
         let text = if chords.is_empty() {
             label.to_string()
         } else {
@@ -1062,24 +1052,17 @@ impl App {
                 egui::ScrollArea::vertical()
                     .max_height(460.0)
                     .show(ui, |ui| {
-                        for (title, scope) in [
-                            ("Side pane", Scope::Browse),
-                            ("Viewer", Scope::View),
-                            ("Anywhere", Scope::Global),
-                        ] {
-                            ui.heading(RichText::new(title).size(14.0));
-                            egui::Grid::new(title)
-                                .num_columns(2)
-                                .striped(true)
-                                .show(ui, |ui| {
-                                    for (chord, action) in self.keymap.bindings(scope) {
-                                        ui.label(RichText::new(chord).monospace());
-                                        ui.label(action);
-                                        ui.end_row();
-                                    }
-                                });
-                            ui.add_space(8.0);
-                        }
+                        egui::Grid::new("bindings")
+                            .num_columns(2)
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for (chord, action) in self.keymap.bindings() {
+                                    ui.label(RichText::new(chord).monospace());
+                                    ui.label(action);
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(8.0);
                     });
             });
         self.show_help = open;
@@ -1150,11 +1133,6 @@ impl App {
         let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         if resp.dragged() {
             self.pan += resp.drag_delta();
-        }
-        // Focus follows the click: in the viewer the arrows turn pages, in the pane
-        // they pick files.
-        if resp.clicked() {
-            self.nav.focus(Mode::View);
         }
 
         ui.painter().with_clip_rect(rect).image(
@@ -1294,11 +1272,6 @@ impl App {
         self.nav.tick();
         let max_side = ctx.input(|i| i.max_texture_side).max(2048) as u32;
 
-        let scope = match self.nav.mode {
-            Mode::Browse => Scope::Browse,
-            Mode::View => Scope::View,
-        };
-
         let (events, dropped) = ctx.input(|i| (i.events.clone(), i.raw.dropped_files.clone()));
 
         let scroll: f32 = events
@@ -1320,7 +1293,7 @@ impl App {
                 modifiers,
                 ..
             } = ev
-                && let Some(action) = self.keymap.lookup(scope, &chord_of(*key, *modifiers))
+                && let Some(action) = self.keymap.lookup(&chord_of(*key, *modifiers))
             {
                 self.dispatch(action, ctx);
             }
@@ -1511,8 +1484,6 @@ mod tests;
 /// Drives the real VFS, navigation and decode pool with no window, so the whole
 /// chain can be checked from a terminal instead of by eye.
 pub fn selftest(root: PathBuf, pace: Duration) -> anyhow::Result<()> {
-    use oh_core::nav::Mode as NavMode;
-
     let cfg = Config::default();
     let mut vfs = Vfs::new(&root)?;
     vfs.grouping = cfg.grouping;
@@ -1550,7 +1521,7 @@ pub fn selftest(root: PathBuf, pace: Duration) -> anyhow::Result<()> {
     println!("root: {} folders, {imgs} images", dirs);
 
     // Walk into the first folder that has pages, exactly as Right would.
-    while nav.mode == NavMode::Browse {
+    for _ in 0..1000 {
         let Some(node) = nav.current(&vfs) else { break };
         if vfs.node(node).is_dir() && !vfs.has_images(node) {
             if nav.apply(&mut vfs, Action::NavNext) == Outcome::Blocked {
@@ -1559,9 +1530,7 @@ pub fn selftest(root: PathBuf, pace: Duration) -> anyhow::Result<()> {
             continue;
         }
         nav.apply(&mut vfs, Action::NavEnter);
-        if vfs.node(nav.level).is_dir() && nav.mode == NavMode::Browse {
-            break;
-        }
+        break;
     }
     println!("entered: {}", nav.breadcrumb(&vfs).join(" / "));
 

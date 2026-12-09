@@ -153,13 +153,11 @@ keyed by `(path, size, mtime)`; scaled JPEG decode (⅛ DCT) if the spike shows 
 ## 6. Navigation state machine (`oh-core`, headless, unit-tested)
 
 ```rust
-enum Mode { Browse, View }
-
 struct Nav {
-    mode: Mode,
-    cursor: NodeId,
+    cursor: usize,                      // the selection, moved only by the arrows
+    shown: Option<NodeId>,              // the page on screen, moved only by the page keys
     level: NodeId,                      // the dir whose children are listed
-    back_stack: Vec<(NodeId, NodeId)>,  // (level, cursor) — Left restores the cursor you left
+    back_stack: Vec<(NodeId, usize)>,   // (level, cursor) — Left restores the cursor you left
     end_state: EndOfFolder,
 }
 
@@ -169,7 +167,13 @@ enum EndOfFolder {
 }
 ```
 
-Two pieces worth naming because they are where the bugs will be:
+**There is no mode.** The first draft of this file had `enum Mode { Browse, View }`, with the
+arrows meaning different things in each and a click on the picture switching between them. It
+shipped, and it was the single worst decision here: nothing on screen told you which mode you
+were in, so the arrows were unpredictable in real use. `cursor` and `shown` being independent
+is what the mode was reaching for, and it does the job without hidden state.
+
+Three pieces worth naming because they are where the bugs will be:
 
 - `tree::next_sibling_folder(node)` — depth-first successor over lazily-listed children.
   Must not recurse eagerly (a NAS share would hang) and must not loop on symlink cycles
@@ -180,33 +184,28 @@ Two pieces worth naming because they are where the bugs will be:
 ## 7. Input and keymap
 
 ```toml
-# keymap.toml — key → named action, per mode
+# keymap.toml — chord → named action. One table: there are no modes.
 profile = "hamana"
 
-[browse]
+[keys]
 Down = "nav.next"
 Up = "nav.prev"
 Right = "nav.enter"
 Left = "nav.up"
-Space = "nav.enter"
-
-[view]
-Down = "page.next"
-Up = "page.prev"
 Space = "page.next"
-Right = "page.next"
-Left = "nav.up"
-Escape = "nav.up"
+"/" = "page.next"
+"." = "page.prev"
 "Cmd+0" = "view.fit.window"
-
-[global]
-Tab = "ui.toggle_tree"
-"Cmd+F" = "ui.filter"       # v0.3
+Tab = "ui.pin_pane"
 ```
 
+`[browse]` and `[global]` are still read, and merged into the same table, because files written
+against the older layout are already on disk. `[view]` is read, reported, and ignored: applying
+it would put the arrows back on pages, which is the behaviour that was removed.
+
 - Actions are a serde-named enum; adding one makes it bindable with no release.
-- Chords parsed from strings (`"Shift+Space"`, `"Cmd+Right"`); conflicts within a mode are
-  reported at load with line numbers, not silently last-wins.
+- Chords parsed from strings (`"Shift+Space"`, `"Cmd+Right"`, `"/"`); a chord bound twice is
+  reported at load, and a typo warns and is skipped rather than locking the user out.
 - egui's own arrow-key widget navigation and tab-focus are **disabled** in both panes, or they
   will steal our keys.
 - Wheel: accumulate `scroll_delta` against a threshold so one trackpad flick is one page, not
@@ -264,8 +263,8 @@ dir, CJK/NFD names, EXIF-rotated JPEGs, a corrupt JPEG, a 0-byte file, a symlink
 - **M0 — spike. Done.** eframe window, decode, Lanczos resize, texture upload, measured against
   the bar. Premise holds; two corrections in [M0-FINDINGS.md](./M0-FINDINGS.md).
 - **M1 — VFS + tree pane.** `FsSource`, NFC, natural sort, virtualised list, chunked listing.
-- **M2 — input + nav.** Keymap loading, action dispatch, Browse-mode state machine, back stack.
-- **M3 — View mode.** Fit modes, zoom/pan, rotation, the transform math.
+- **M2 — input + nav.** Keymap loading, action dispatch, the navigation state machine, back stack.
+- **M3 — the page.** Fit modes, zoom/pan, rotation, the transform math.
 - **M4 — decode pool + cache + prefetch.** Where the perf bar is actually hit or missed.
 - **M5 — end-of-folder machine, resume, config persistence.**
 - **M6 — edges.** Status bar, pane toggle, first-run picker, and the unglamorous states:

@@ -30,52 +30,26 @@ keyboard-driven, zero-friction browser for deeply nested folders of images.
 
 ## 2. Core navigation model
 
-The one mental model: **a single cursor over a tree**, with two display modes.
+The one mental model: **a single cursor over a tree, and a page on screen**, which are two
+different things. There are no modes: a key means one thing, always.
 
-### Browse mode (list / tree)
+| Key | What it does |
+|---|---|
+| `Up` / `Down` | move the cursor in the listing. Never changes the picture. |
+| `Right` | folder → enter it (cursor to the first entry, earliest page on screen); file → put it on screen |
+| `Left` | up one layer, cursor on the folder we came out of |
+| `Space` / `.` / `/` | turn the page that is showing. Never moves the cursor. |
+| wheel | the same, unless the pointer is over the pane |
+| `Shift`+`Up` / `Down` | previous / next folder |
+| `Home` / `End` | first / last page of the folder |
 
-| Key | Action |
-| --- | --- |
-| `Up` / `Down` | move cursor over sibling entries at the current level (folders *and* images, interleaved per sort order) |
-| `Right` | folder → enter it (cursor to first child); image → open in View mode |
-| `Left` | leave current folder, cursor lands on the parent (and remembers where you were) |
-| `Enter` | same as `Right` |
-| `Space` | open selected / page down the list |
+`Left` means out and `Right` means in, with no exceptions, which is what makes the app
+learnable in ten seconds.
 
-### View mode (single image)
-
-| Key | Action |
-| --- | --- |
-| `Down` / `Up` | next / previous page |
-| `Space` | next page (primary one-hand reading key) |
-| `Right` | next page (profile-dependent; see reading direction) |
-| `Left` | back up one layer → return to Browse mode at this image's entry |
-| `Esc` / `Backspace` | back to Browse mode |
-| Wheel down / up | next / previous page |
-
-So `Left` always means *out / up a layer*, `Right` always means *in / forward*. That rule holds
-in both modes, which is what makes the app learnable in ten seconds.
-
-### End-of-folder behaviour (configurable, 4 options)
-
-- `stop` — hard stop at the last page.
-- **`confirm` (default)** — last page + next press shows an inline prompt
-  *"End of `<folder>` → next: `<next folder>`  (press again to continue)"*; a second press
-  advances into the next sibling folder's first page. One key, no dialog, no accidents.
-- `auto` — walk straight into the next sibling folder (depth-first over the tree).
-- `loop` — wrap to the first page of the same folder.
-
-Mirrored at the start of a folder for backwards navigation.
-
-### Key profiles (shipped presets, all rebindable)
-
-- **Hamana** (default) — as above.
-- **Manga** — `Left`/`Right` turn pages honouring right-to-left; `Esc`/`Backspace` goes up.
-- **Vim** — `h j k l` mapped onto left/down/up/right, `g`/`G` first/last page.
-
-Bindings live in a plain config file (`keymap.<fmt>`) mapping **key → named action**
-(`page.next`, `page.prev`, `nav.enter`, `nav.up`, `folder.next`, `view.fit.cycle`, …), so new
-actions are bindable without a release. Chords and modifiers supported; conflicts reported.
+An earlier design had a Browse mode and a View mode, with the arrows meaning different things
+in each and a click on the picture switching between them. It was removed: nothing on screen
+said which mode you were in, so reading was unpredictable. Every "sometimes it does X" bug in
+the first weeks came from that one hidden piece of state.
 
 ## 3. Feature set
 

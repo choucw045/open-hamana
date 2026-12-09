@@ -180,7 +180,7 @@ pub fn load_or_init(dir: &Path) -> Loaded {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keymap::{Action, Chord, Scope};
+    use crate::keymap::{Action, Chord};
     use tempfile::tempdir;
 
     #[test]
@@ -194,7 +194,7 @@ mod tests {
         let again = load_or_init(td.path());
         assert_eq!(again.config.cache_mb, l.config.cache_mb);
         assert_eq!(
-            again.keymap.lookup(Scope::View, &Chord::plain("space")),
+            again.keymap.lookup(&Chord::plain("space")),
             Some(Action::PageNext)
         );
     }
@@ -205,15 +205,12 @@ mod tests {
         load_or_init(td.path());
         std::fs::write(
             td.path().join("keymap.toml"),
-            "[view]\nN = \"page.next\"\nP = \"page.prev\"\n",
+            "[keys]\nN = \"page.next\"\nP = \"page.prev\"\n",
         )
         .unwrap();
         let l = load_or_init(td.path());
-        assert_eq!(
-            l.keymap.lookup(Scope::View, &Chord::plain("n")),
-            Some(Action::PageNext)
-        );
-        assert_eq!(l.keymap.lookup(Scope::View, &Chord::plain("space")), None);
+        assert_eq!(l.keymap.lookup(&Chord::plain("n")), Some(Action::PageNext));
+        assert_eq!(l.keymap.lookup(&Chord::plain("space")), None);
     }
 
     #[test]
