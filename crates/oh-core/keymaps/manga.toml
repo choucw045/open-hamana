@@ -1,0 +1,43 @@
+# open-hamana "manga" key profile.
+#
+# Pages turn right-to-left, the way a Japanese book reads: Left advances, Right goes
+# back. Browse mode keeps the universal rule (Left = out, Right = in), because a tree
+# has no reading direction -- only the pages do. Escape and Backspace leave the page.
+
+[browse]
+Down = "nav.next"
+Up = "nav.prev"
+Right = "nav.enter"
+Left = "nav.up"
+Enter = "nav.enter"
+Space = "nav.enter"
+Home = "page.first"
+End = "page.last"
+
+[view]
+Left = "page.next"
+Right = "page.prev"
+Down = "page.next"
+Up = "page.prev"
+Space = "page.next"
+Escape = "nav.up"
+Backspace = "nav.up"
+Home = "page.first"
+End = "page.last"
+"Shift+Left" = "folder.next"
+"Shift+Right" = "folder.prev"
+F = "view.fit.cycle"
+"Cmd+0" = "view.fit.window"
+"Cmd+1" = "view.fit.actual"
+"Cmd+2" = "view.fit.width"
+"Cmd+3" = "view.fit.height"
+Plus = "view.zoom.in"
+Minus = "view.zoom.out"
+R = "view.rotate.cw"
+"Shift+R" = "view.rotate.ccw"
+
+[global]
+Tab = "ui.toggle_tree"
+H = "ui.toggle_hud"
+F11 = "ui.fullscreen"
+"Cmd+Q" = "app.quit"

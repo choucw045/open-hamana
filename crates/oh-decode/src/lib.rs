@@ -2,6 +2,9 @@
 //!
 //! No UI types here. A worker owns one [`Pipeline`] and sends [`Frame`]s back.
 
+pub mod cache;
+pub mod pool;
+
 use std::io::Cursor;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -89,6 +92,8 @@ pub struct Fit {
     /// deliberately a separate choice; Mitchell is the gentler default.
     pub up: Filter,
     pub allow_upscale: bool,
+    /// Quarter turns clockwise applied by the user, on top of the EXIF orientation.
+    pub rot: u8,
 }
 
 impl Fit {
@@ -99,6 +104,7 @@ impl Fit {
             down: Filter::Lanczos3,
             up: Filter::Mitchell,
             allow_upscale: true,
+            rot: 0,
         }
     }
 }
@@ -142,6 +148,12 @@ impl Pipeline {
 
         let t = Instant::now();
         let img = apply_orientation(img, exif_orientation(bytes));
+        let img = match fit.rot % 4 {
+            1 => img.rotate90(),
+            2 => img.rotate180(),
+            3 => img.rotate270(),
+            _ => img,
+        };
         let rgba = img.into_rgba8();
         timings.orient = t.elapsed();
 
@@ -281,6 +293,18 @@ mod tests {
             p.decode_fit(&truncated, Fit::new(100, 100), Duration::ZERO)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn user_rotation_swaps_the_axes() {
+        let mut p = Pipeline::new();
+        let bytes = png_bytes(100, 200);
+        let mut fit = Fit::new(1000, 1000);
+        fit.allow_upscale = false;
+        fit.rot = 1;
+        let d = p.decode_fit(&bytes, fit, Duration::ZERO).unwrap();
+        assert_eq!((d.frame.w, d.frame.h), (200, 100));
+        assert_eq!((d.src_w, d.src_h), (200, 100), "src is reported post-rotation");
     }
 
     #[test]

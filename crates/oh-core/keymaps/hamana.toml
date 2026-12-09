@@ -1,0 +1,43 @@
+# open-hamana default key profile.
+#
+# One rule: Left means out / up a layer, Right means in / forward -- in both modes.
+# Every line is "chord = action". Run with --list-actions to see every action name.
+# Modifiers: Ctrl, Alt (Option), Shift, Cmd. Example: "Cmd+Shift+Right" = "page.last"
+
+[browse]
+Down = "nav.next"
+Up = "nav.prev"
+Right = "nav.enter"
+Left = "nav.up"
+Enter = "nav.enter"
+Space = "nav.enter"
+Home = "page.first"
+End = "page.last"
+
+[view]
+Down = "page.next"
+Up = "page.prev"
+Space = "page.next"
+Right = "page.next"
+Left = "nav.up"
+Escape = "nav.up"
+Backspace = "nav.up"
+Home = "page.first"
+End = "page.last"
+"Shift+Down" = "folder.next"
+"Shift+Up" = "folder.prev"
+F = "view.fit.cycle"
+"Cmd+0" = "view.fit.window"
+"Cmd+1" = "view.fit.actual"
+"Cmd+2" = "view.fit.width"
+"Cmd+3" = "view.fit.height"
+Plus = "view.zoom.in"
+Minus = "view.zoom.out"
+R = "view.rotate.cw"
+"Shift+R" = "view.rotate.ccw"
+
+[global]
+Tab = "ui.toggle_tree"
+H = "ui.toggle_hud"
+F11 = "ui.fullscreen"
+"Cmd+Q" = "app.quit"

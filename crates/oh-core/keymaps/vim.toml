@@ -1,0 +1,39 @@
+# "vim" key profile: hjkl for the four directions, g/G for first/last page.
+
+[browse]
+J = "nav.next"
+K = "nav.prev"
+L = "nav.enter"
+H = "nav.up"
+Enter = "nav.enter"
+Space = "nav.enter"
+Down = "nav.next"
+Up = "nav.prev"
+Right = "nav.enter"
+Left = "nav.up"
+G = "page.first"
+"Shift+G" = "page.last"
+
+[view]
+J = "page.next"
+K = "page.prev"
+L = "page.next"
+H = "nav.up"
+Space = "page.next"
+Down = "page.next"
+Up = "page.prev"
+Right = "page.next"
+Left = "nav.up"
+Escape = "nav.up"
+G = "page.first"
+"Shift+G" = "page.last"
+"Shift+J" = "folder.next"
+"Shift+K" = "folder.prev"
+F = "view.fit.cycle"
+R = "view.rotate.cw"
+
+[global]
+Tab = "ui.toggle_tree"
+"Shift+H" = "ui.toggle_hud"
+F11 = "ui.fullscreen"
+"Cmd+Q" = "app.quit"
