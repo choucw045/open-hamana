@@ -33,7 +33,10 @@ pub enum Action {
     RotateCw,
     RotateCcw,
     ToggleTree,
+    ToggleThumbs,
     ToggleHud,
+    ToggleHelp,
+    OpenFolder,
     ToggleFullscreen,
     Quit,
 }
@@ -60,6 +63,9 @@ const ACTIONS: &[(&str, Action)] = &[
     ("view.rotate.cw", Action::RotateCw),
     ("view.rotate.ccw", Action::RotateCcw),
     ("ui.toggle_tree", Action::ToggleTree),
+    ("ui.toggle_thumbs", Action::ToggleThumbs),
+    ("ui.help", Action::ToggleHelp),
+    ("app.open_folder", Action::OpenFolder),
     ("ui.toggle_hud", Action::ToggleHud),
     ("ui.fullscreen", Action::ToggleFullscreen),
     ("app.quit", Action::Quit),
@@ -262,6 +268,17 @@ impl Keymap {
     /// Mode-specific binding wins; `global` is the fallback.
     pub fn lookup(&self, scope: Scope, chord: &Chord) -> Option<Action> {
         self.map(scope).get(chord).copied().or_else(|| self.global.get(chord).copied())
+    }
+
+    /// Every binding in a scope, as (chord, action name), for the shortcuts window.
+    pub fn bindings(&self, scope: Scope) -> Vec<(String, &'static str)> {
+        let mut v: Vec<(String, &'static str)> = self
+            .map(scope)
+            .iter()
+            .map(|(c, a)| (c.to_string(), a.name()))
+            .collect();
+        v.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(&b.0)));
+        v
     }
 
     /// Chords bound to an action in a scope, for the on-screen help.

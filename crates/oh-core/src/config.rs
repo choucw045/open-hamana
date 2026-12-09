@@ -10,6 +10,25 @@ use crate::keymap::Keymap;
 use crate::nav::EndOfFolder;
 use crate::vfs::Grouping;
 
+/// What the side pane shows. The thumbnail grid is the default because seeing the
+/// pages is how you find the one you want.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaneView {
+    List,
+    #[default]
+    Thumbs,
+}
+
+impl PaneView {
+    pub fn toggled(self) -> Self {
+        match self {
+            PaneView::List => PaneView::Thumbs,
+            PaneView::Thumbs => PaneView::List,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FitMode {
@@ -54,6 +73,10 @@ pub struct Config {
     /// Decode workers. 0 means "available parallelism minus one".
     pub workers: usize,
     pub show_tree: bool,
+    pub pane_view: PaneView,
+    /// Thumbnail edge length in logical pixels.
+    pub thumb_px: f32,
+    pub show_toolbar: bool,
     pub show_hud: bool,
     /// Below this enlargement the GPU's linear sampling is used instead of a CPU
     /// resize — M0 measured the CPU upscale as 29% slower for no visible gain.
@@ -72,6 +95,9 @@ impl Default for Config {
             cache_mb: 512,
             workers: 0,
             show_tree: true,
+            pane_view: PaneView::default(),
+            thumb_px: 104.0,
+            show_toolbar: true,
             show_hud: false,
             cpu_upscale_above: 2.0,
         }

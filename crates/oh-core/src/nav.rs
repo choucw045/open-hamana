@@ -46,8 +46,12 @@ pub struct Nav {
     pub mode: Mode,
     /// The directory whose children are listed.
     pub level: NodeId,
-    /// Index into `vfs.children(level)`.
+    /// The *selection* in the side pane. Moving it does not change what the viewer
+    /// shows: Up/Down pick a file, Right opens it. Space and the wheel are the other
+    /// half of that — they advance the displayed page without touching the selection.
     pub cursor: usize,
+    /// The page the viewer is showing, which is a different thing from the selection.
+    pub shown: Option<NodeId>,
     pub eof: EndOfFolder,
     /// (level, cursor) pairs, so Left puts the cursor back where it was.
     back: Vec<(NodeId, usize)>,
@@ -76,14 +80,21 @@ impl Nav {
             mode: Mode::Browse,
             level,
             cursor: 0,
+            shown: None,
             eof,
             back: vec![],
             armed: None,
         }
     }
 
+    /// The selected entry (what Up/Down moved to), which may be a folder.
     pub fn current(&self, vfs: &Vfs) -> Option<NodeId> {
         vfs.children(self.level).get(self.cursor).copied()
+    }
+
+    /// The page on display, which only Right, Space, the wheel and folder jumps move.
+    pub fn shown(&self) -> Option<NodeId> {
+        self.shown
     }
 
     /// Call once a frame: lets an armed confirmation expire.
@@ -150,9 +161,12 @@ impl Nav {
             self.back.push((self.level, self.cursor));
             self.level = node;
             self.cursor = 0;
+            self.shown = None;
             self.mode = Mode::Browse;
             Outcome::Entered
         } else {
+            // Right is the only key that puts the selected file on screen.
+            self.shown = Some(node);
             self.mode = Mode::View;
             Outcome::Entered
         }
@@ -178,12 +192,11 @@ impl Nav {
         Outcome::Left
     }
 
-    /// Turn the page. Only images count, so a folder sitting between two images in the
-    /// listing is skipped rather than opened.
     /// Re-reads the current folder, keeping the cursor on the same *name* — a page
     /// added or deleted behind our back must not silently shift where you are.
     fn refresh(&mut self, vfs: &mut Vfs) -> Outcome {
         let was = self.current(vfs).map(|n| vfs.node(n).name.clone());
+        let was_shown = self.shown.map(|n| vfs.node(n).name.clone());
         vfs.invalidate(self.level);
         let _ = vfs.ensure_listed(self.level);
         let n = vfs.children(self.level).len();
@@ -194,32 +207,52 @@ impl Nav {
                     .position(|c| vfs.node(*c).name == name)
             })
             .unwrap_or_else(|| self.cursor.min(n.saturating_sub(1)));
+        self.shown = was_shown.and_then(|name| {
+            vfs.children(self.level)
+                .iter()
+                .copied()
+                .find(|c| vfs.node(*c).name == name)
+        });
         Outcome::FolderChanged
     }
 
+    /// Turn the page: moves what is *displayed*, never the selection, and never
+    /// changes which pane has the keys. Only images count, so a folder sitting
+    /// between two images in the listing is skipped rather than opened.
     fn page(&mut self, vfs: &mut Vfs, forward: bool) -> Outcome {
         let images = vfs.images(self.level);
         if images.is_empty() {
             return self.end_of_folder(vfs, forward);
         }
-        let here = self.current(vfs);
-        let pos = here.and_then(|h| images.iter().position(|i| *i == h));
+        // Nothing on screen yet: start from the selection if it is a page.
+        let from = self
+            .shown
+            .or_else(|| self.current(vfs).filter(|n| vfs.node(*n).is_image()));
+        let pos = from.and_then(|h| images.iter().position(|i| *i == h));
 
         let next = match (pos, forward) {
             (Some(p), true) => images.get(p + 1).copied(),
             (Some(p), false) => p.checked_sub(1).and_then(|q| images.get(q).copied()),
-            // Cursor is on a folder: the first (or last) image is the natural landing spot.
             (None, true) => images.first().copied(),
             (None, false) => images.last().copied(),
         };
 
         match next {
             Some(node) => {
-                self.cursor = self.index_in_level(vfs, node);
-                self.mode = Mode::View;
+                self.show(vfs, node);
                 Outcome::Moved
             }
             None => self.end_of_folder(vfs, forward),
+        }
+    }
+
+    /// Puts a page on screen. While the viewer has the keys the selection follows
+    /// along, so the side pane scrolls with your reading; while the pane has them the
+    /// selection belongs to the user and is left where they put it.
+    fn show(&mut self, vfs: &Vfs, node: NodeId) {
+        self.shown = Some(node);
+        if self.mode == Mode::View {
+            self.cursor = self.index_in_level(vfs, node);
         }
     }
 
@@ -235,7 +268,7 @@ impl Nav {
                 };
                 match target {
                     Some(node) => {
-                        self.cursor = self.index_in_level(vfs, node);
+                        self.show(vfs, node);
                         Outcome::Moved
                     }
                     None => Outcome::Blocked,
@@ -286,6 +319,8 @@ impl Nav {
         } else {
             images.last().copied()
         };
+        // A folder jump is a reading move, so display and selection land together.
+        self.shown = landing;
         self.cursor = landing.map(|n| self.index_in_level(vfs, n)).unwrap_or(0);
         Outcome::FolderChanged
     }
@@ -303,7 +338,11 @@ impl Nav {
         };
         match target {
             Some(node) => {
-                self.cursor = self.index_in_level(vfs, node);
+                if self.mode == Mode::View {
+                    self.show(vfs, node);
+                } else {
+                    self.cursor = self.index_in_level(vfs, node);
+                }
                 Outcome::Moved
             }
             None => Outcome::Blocked,
@@ -329,10 +368,10 @@ impl Nav {
         parts
     }
 
-    /// 1-based page position in the current folder, for the status bar.
+    /// 1-based position of the *displayed* page, for the status bar.
     pub fn page_position(&self, vfs: &Vfs) -> Option<(usize, usize)> {
         let images = vfs.images(self.level);
-        let here = self.current(vfs)?;
+        let here = self.shown?;
         let pos = images.iter().position(|i| *i == here)?;
         Some((pos + 1, images.len()))
     }
@@ -351,8 +390,57 @@ mod tests {
         (td, v)
     }
 
+    /// The selection.
     fn name_at(nav: &Nav, vfs: &Vfs) -> String {
         nav.current(vfs).map(|n| vfs.node(n).name.clone()).unwrap_or_default()
+    }
+
+    /// What the viewer is showing, which is a different thing.
+    fn shown_name(nav: &Nav, vfs: &Vfs) -> String {
+        nav.shown().map(|n| vfs.node(n).name.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn selection_and_display_are_independent() {
+        let (_td, mut v) = fixture(&["01.png", "02.png", "03.png", "04.png"]);
+        let root = v.root();
+        let mut nav = Nav::new(&mut v, root, EndOfFolder::Stop);
+
+        // Up/Down pick a file. The viewer is not touched.
+        assert_eq!(nav.shown(), None);
+        nav.apply(&mut v, Action::NavNext);
+        nav.apply(&mut v, Action::NavNext);
+        assert_eq!(name_at(&nav, &v), "03.png");
+        assert_eq!(nav.shown(), None, "moving the selection must not display anything");
+
+        // Right is what puts it on screen.
+        nav.apply(&mut v, Action::NavEnter);
+        assert_eq!(shown_name(&nav, &v), "03.png");
+        assert_eq!(nav.mode, Mode::View);
+
+        // Back to the pane, and the selection moves on its own again.
+        nav.apply(&mut v, Action::NavUp);
+        assert_eq!(nav.mode, Mode::Browse);
+        nav.apply(&mut v, Action::NavPrev);
+        nav.apply(&mut v, Action::NavPrev);
+        assert_eq!(name_at(&nav, &v), "01.png");
+        assert_eq!(shown_name(&nav, &v), "03.png", "still showing what Right opened");
+
+        // Space advances the displayed page and leaves the selection alone.
+        nav.apply(&mut v, Action::PageNext);
+        assert_eq!(shown_name(&nav, &v), "04.png");
+        assert_eq!(name_at(&nav, &v), "01.png", "selection untouched by Space");
+        assert_eq!(nav.mode, Mode::Browse, "Space does not steal the keys");
+
+        // Right always opens the *selection*, wherever the display had wandered to.
+        nav.apply(&mut v, Action::NavEnter);
+        assert_eq!(shown_name(&nav, &v), "01.png");
+        assert_eq!(nav.mode, Mode::View);
+
+        // And while the viewer has the keys, the selection follows the reading.
+        nav.apply(&mut v, Action::PageNext);
+        assert_eq!(shown_name(&nav, &v), "02.png");
+        assert_eq!(name_at(&nav, &v), "02.png", "pane tracks what you are reading");
     }
 
     #[test]
@@ -393,11 +481,11 @@ mod tests {
         // Cursor starts on the folder "sub"; the first page.next lands on an image.
         assert_eq!(name_at(&nav, &v), "sub");
         nav.apply(&mut v, Action::PageNext);
-        assert_eq!(name_at(&nav, &v), "01.png");
+        assert_eq!(shown_name(&nav, &v), "01.png");
         assert_eq!(nav.page_position(&v), Some((1, 3)));
         nav.apply(&mut v, Action::PageNext);
         nav.apply(&mut v, Action::PageNext);
-        assert_eq!(name_at(&nav, &v), "03.png", "the folder between pages is skipped");
+        assert_eq!(shown_name(&nav, &v), "03.png", "the folder between pages is skipped");
         assert_eq!(nav.page_position(&v), Some((3, 3)));
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::Blocked);
     }
@@ -411,15 +499,15 @@ mod tests {
         let mut nav = Nav::new(&mut v, ch1, EndOfFolder::Confirm);
         assert_eq!(name_at(&nav, &v), "01.png");
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::Moved);
-        assert_eq!(name_at(&nav, &v), "02.png");
+        assert_eq!(shown_name(&nav, &v), "02.png");
 
         // First press arms and does not move.
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::Armed("ch2".into()));
-        assert_eq!(name_at(&nav, &v), "02.png", "still on the last page");
+        assert_eq!(shown_name(&nav, &v), "02.png", "still on the last page");
         // Second press goes.
         assert_eq!(nav.apply(&mut v, Action::PageNext), Outcome::FolderChanged);
         assert_eq!(v.node(nav.level).name, "ch2");
-        assert_eq!(name_at(&nav, &v), "01.png");
+        assert_eq!(shown_name(&nav, &v), "01.png");
         assert!(nav.armed.is_none());
     }
 
@@ -492,7 +580,7 @@ mod tests {
         let mut wrap = Nav::new(&mut v, ch1, EndOfFolder::Loop);
         wrap.apply(&mut v, Action::PageNext);
         assert_eq!(wrap.apply(&mut v, Action::PageNext), Outcome::Moved);
-        assert_eq!(name_at(&wrap, &v), "01.png");
+        assert_eq!(shown_name(&wrap, &v), "01.png");
     }
 
     #[test]
@@ -506,12 +594,9 @@ mod tests {
         assert_eq!(nav.apply(&mut v, Action::FolderNext), Outcome::FolderChanged);
         assert_eq!(v.node(nav.level).name, "ch2");
 
-        // Reading put us in View mode, so the first Left only leaves the page.
-        assert_eq!(nav.apply(&mut v, Action::NavUp), Outcome::Left);
+        // Space never took the keys, so we are still in the pane and one Left leaves
+        // the folder. The jump cleared the back stack, so it falls back to the parent.
         assert_eq!(nav.mode, Mode::Browse);
-        assert_eq!(v.node(nav.level).name, "ch2");
-        // The second Left leaves the folder, and the back stack was cleared by the
-        // jump, so it falls back to the real parent.
         assert_eq!(nav.apply(&mut v, Action::NavUp), Outcome::Left);
         assert_eq!(v.node(nav.level).name, v.node(root).name);
         assert_eq!(name_at(&nav, &v), "ch2", "cursor lands on the folder we came out of");

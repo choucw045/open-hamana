@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Stroke, Vec2, pos2, vec2};
-use oh_core::config::{self, Config, FitMode};
+use oh_core::config::{self, Config, FitMode, PaneView};
 use oh_core::keymap::{Action, Chord, Keymap, Mods, Scope};
 use oh_core::nav::{Mode, Nav, Outcome};
 use oh_core::session::Session;
@@ -22,6 +22,10 @@ use oh_decode::{Fit, Frame, Timings};
 const ROW_H: f32 = 22.0;
 const TOAST_SECS: f32 = 3.0;
 const MAX_TEXTURES: usize = 8;
+/// Thumbnails are small, so a whole screenful can stay resident.
+const THUMB_CAP: usize = 320;
+const CELL_PAD: f32 = 7.0;
+const LABEL_H: f32 = 28.0;
 /// Scroll units that make one page turn. A trackpad flick arrives as a long tail of
 /// small deltas, so without an accumulator and a cooldown one flick throws ten pages.
 const WHEEL_STEP: f32 = 40.0;
@@ -47,6 +51,42 @@ fn chord_of(key: egui::Key, m: egui::Modifiers) -> Chord {
     )
 }
 
+/// A folder, drawn rather than glyphed: no font dependency and it reads at 24 px.
+fn draw_folder_glyph(ui: &egui::Ui, b: Rect) {
+    let c = Color32::from_rgb(214, 186, 116);
+    let w = b.width().min(b.height()) * 0.62;
+    let body = Rect::from_center_size(b.center() + vec2(0.0, w * 0.06), vec2(w, w * 0.72));
+    let tab = Rect::from_min_size(
+        pos2(body.left(), body.top() - w * 0.14),
+        vec2(w * 0.42, w * 0.16),
+    );
+    ui.painter().rect_filled(tab, 2.0, c);
+    ui.painter().rect_filled(body, 3.0, c);
+    ui.painter().rect_filled(
+        body.shrink2(vec2(w * 0.08, w * 0.1)),
+        2.0,
+        Color32::from_gray(26),
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn open_externally(path: &std::path::Path) {
+    let _ = std::process::Command::new("open").arg(path).spawn();
+}
+#[cfg(target_os = "macos")]
+fn reveal(path: &std::path::Path) {
+    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+}
+#[cfg(not(target_os = "macos"))]
+fn open_externally(path: &std::path::Path) {
+    let cmd = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let _ = std::process::Command::new(cmd).arg(path).spawn();
+}
+#[cfg(not(target_os = "macos"))]
+fn reveal(path: &std::path::Path) {
+    open_externally(path.parent().unwrap_or(path));
+}
+
 struct Shown {
     key: Key,
     frame: Arc<Frame>,
@@ -68,6 +108,16 @@ pub struct App {
     failed: HashMap<u32, String>,
     last_submitted: Vec<Key>,
 
+    thumb_tex: HashMap<u32, egui::TextureHandle>,
+    thumb_order: Vec<u32>,
+    /// Thumbnails on screen right now: the only ones worth decoding.
+    visible_thumbs: Vec<NodeId>,
+    pending: Vec<Action>,
+
+    pane_view: PaneView,
+    show_toolbar: bool,
+    show_help: bool,
+
     fit: FitMode,
     zoom: f32,
     pan: Vec2,
@@ -76,6 +126,7 @@ pub struct App {
     show_hud: bool,
 
     viewer_px: (u32, u32),
+    last_dpr: f32,
     tree_scroll_to: Option<usize>,
     toast: Option<(String, Instant)>,
     startup_notes: Vec<String>,
@@ -107,6 +158,10 @@ impl App {
                 .position(|c| vfs.node(*c).name == name)
         {
             nav.cursor = pos;
+            let node = vfs.children(root_id)[pos];
+            if vfs.node(node).is_image() {
+                nav.shown = Some(node);
+            }
         }
 
         let cfg = loaded.config;
@@ -117,6 +172,13 @@ impl App {
             src_dims: HashMap::new(),
             failed: HashMap::new(),
             last_submitted: Vec::new(),
+            thumb_tex: HashMap::new(),
+            thumb_order: Vec::new(),
+            visible_thumbs: Vec::new(),
+            pending: Vec::new(),
+            pane_view: cfg.pane_view,
+            show_toolbar: cfg.show_toolbar,
+            show_help: false,
             fit: cfg.fit,
             zoom: 1.0,
             pan: Vec2::ZERO,
@@ -124,6 +186,7 @@ impl App {
             show_tree: cfg.show_tree,
             show_hud: cfg.show_hud,
             viewer_px: (1200, 1600),
+            last_dpr: 2.0,
             tree_scroll_to: Some(nav.cursor),
             toast: None,
             startup_notes: loaded.warnings,
@@ -140,6 +203,13 @@ impl App {
             session,
             config_dir,
         })
+    }
+
+    fn scope(&self) -> Scope {
+        match self.nav.mode {
+            Mode::Browse => Scope::Browse,
+            Mode::View => Scope::View,
+        }
     }
 
     // ---- decoding -------------------------------------------------------------
@@ -181,13 +251,54 @@ impl App {
         }
     }
 
+    fn thumb_box(&self, dpr: f32) -> u32 {
+        ((self.cfg.thumb_px * dpr) as u32).max(32)
+    }
+
+    fn thumb_key(&self, node: NodeId, dpr: f32) -> Key {
+        let b = self.thumb_box(dpr);
+        Key {
+            id: node.0,
+            bucket: bucket_for(b, b),
+            rot: 0,
+        }
+    }
+
+    fn thumb_texture(&mut self, ctx: &egui::Context, node: NodeId, dpr: f32) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.thumb_tex.get(&node.0) {
+            return Some(t.clone());
+        }
+        let frame = self.cache.peek(&self.thumb_key(node, dpr))?;
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [frame.w as usize, frame.h as usize],
+            &frame.rgba,
+        );
+        let tex = ctx.load_texture(
+            format!("thumb{}", node.0),
+            image,
+            egui::TextureOptions::LINEAR,
+        );
+        self.thumb_tex.insert(node.0, tex.clone());
+        self.thumb_order.push(node.0);
+        while self.thumb_order.len() > THUMB_CAP {
+            let old = self.thumb_order.remove(0);
+            self.thumb_tex.remove(&old);
+        }
+        Some(tex)
+    }
+
     /// Asks the pool for the current page and its neighbours, nearest first.
     fn request_frames(&mut self, max_side: u32) {
         let images = self.vfs.images(self.nav.level);
         if images.is_empty() {
             return;
         }
-        let here = self.nav.current(&self.vfs);
+        // Prefetch around what is on screen, not around the selection: the reader is
+        // moving through pages, and the selection may be parked elsewhere entirely.
+        let here = self
+            .nav
+            .shown()
+            .or_else(|| self.nav.current(&self.vfs));
         let pos = here
             .and_then(|h| images.iter().position(|i| *i == h))
             .unwrap_or(0);
@@ -214,6 +325,29 @@ impl App {
                 // Ahead beats behind at the same distance.
                 priority: (dist as u32) * 2 + u32::from(!ahead),
             });
+        }
+
+        // Thumbnails come last: a visible grid must never delay the page being read.
+        if !self.visible_thumbs.is_empty() {
+            let dpr = self.last_dpr;
+            let b = self.thumb_box(dpr);
+            let mut tfit = Fit::new(b, b);
+            tfit.allow_upscale = false;
+            for (i, node) in self.visible_thumbs.clone().iter().enumerate() {
+                if !self.vfs.node(*node).is_image() {
+                    continue;
+                }
+                let key = self.thumb_key(*node, dpr);
+                if self.cache.contains(&key) || self.failed.contains_key(&node.0) {
+                    continue;
+                }
+                jobs.push(Job {
+                    key,
+                    path: self.vfs.path(*node),
+                    fit: tfit,
+                    priority: 1000 + i as u32,
+                });
+            }
         }
 
         let keys: Vec<Key> = jobs.iter().map(|j| j.key).collect();
@@ -323,6 +457,19 @@ impl App {
             Action::RotateCw => self.rot = (self.rot + 1) % 4,
             Action::RotateCcw => self.rot = (self.rot + 3) % 4,
             Action::ToggleTree => self.show_tree = !self.show_tree,
+            Action::ToggleThumbs => {
+                self.pane_view = self.pane_view.toggled();
+                self.show_tree = true;
+            }
+            Action::ToggleHelp => self.show_help = !self.show_help,
+            Action::OpenFolder => {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Open a comic folder")
+                    .pick_folder()
+                {
+                    self.open_root(dir);
+                }
+            }
             Action::ToggleHud => self.show_hud = !self.show_hud,
             Action::ToggleFullscreen => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -330,6 +477,25 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn open_root(&mut self, dir: PathBuf) {
+        let Ok(mut vfs) = Vfs::new(&dir) else { return };
+        vfs.grouping = self.cfg.grouping;
+        let root = vfs.root();
+        self.nav = Nav::new(&mut vfs, root, self.cfg.end_of_folder);
+        self.vfs = vfs;
+        self.cache.retain_ids(&[]);
+        self.textures.clear();
+        self.thumb_tex.clear();
+        self.thumb_order.clear();
+        self.src_dims.clear();
+        self.failed.clear();
+        self.last_submitted.clear();
+        self.visible_thumbs.clear();
+        self.session.last_root = Some(dir);
+        self.session_dirty = Some(Instant::now());
+        self.tree_scroll_to = Some(0);
     }
 
     fn set_fit(&mut self, fit: FitMode) {
@@ -352,6 +518,8 @@ impl App {
         let keep: Vec<u32> = self.vfs.images(self.nav.level).iter().map(|n| n.0).collect();
         self.cache.retain_ids(&keep);
         self.textures.retain(|(k, _)| keep.contains(&k.id));
+        self.thumb_tex.clear();
+        self.thumb_order.clear();
         self.failed.clear();
         self.remember_position();
     }
@@ -373,11 +541,16 @@ impl App {
             .position(|c| self.vfs.node(*c).name == name)
         {
             self.nav.cursor = pos;
+            // Put the page you left back on screen, not just under the cursor.
+            let node = self.vfs.children(self.nav.level)[pos];
+            if self.vfs.node(node).is_image() {
+                self.nav.shown = Some(node);
+            }
         }
     }
 
     fn remember_position(&mut self) {
-        if let Some(node) = self.nav.current(&self.vfs) {
+        if let Some(node) = self.nav.shown().or_else(|| self.nav.current(&self.vfs)) {
             let name = self.vfs.node(node).name.clone();
             let dir = self.vfs.path(self.nav.level);
             self.session.remember(&dir, &name);
@@ -398,38 +571,61 @@ impl App {
 
     // ---- drawing --------------------------------------------------------------
 
-    fn draw_tree(&mut self, ui: &mut egui::Ui) {
-        let children = self.vfs.children(self.nav.level).to_vec();
-        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    // ---- side pane ------------------------------------------------------------
 
-        // Keep the cursor visible without rendering 20 000 rows to find it.
+    /// Selection ring and "this is on screen" fill are drawn separately, because
+    /// they genuinely are two different things here.
+    fn draw_marks(&self, ui: &egui::Ui, rect: Rect, selected: bool, shown: bool) {
+        if shown {
+            ui.painter()
+                .rect_filled(rect, 5.0, Color32::from_rgb(38, 79, 120));
+        }
+        if selected {
+            ui.painter().rect(
+                rect,
+                5.0,
+                Color32::TRANSPARENT,
+                Stroke::new(1.6, Color32::from_rgb(150, 192, 245)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
+        match self.pane_view {
+            PaneView::List => self.draw_list(ui),
+            PaneView::Thumbs => self.draw_thumbs(ui),
+        }
+    }
+
+    fn draw_list(&mut self, ui: &mut egui::Ui) {
+        let items = self.vfs.children(self.nav.level).to_vec();
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
         if let Some(row) = self.tree_scroll_to.take() {
-            let viewport = ui.available_height();
-            let want = (row as f32 * ROW_H) - viewport / 2.0 + ROW_H / 2.0;
+            let want = (row as f32 * ROW_H) - ui.available_height() / 2.0 + ROW_H / 2.0;
             scroll = scroll.vertical_scroll_offset(want.max(0.0));
         }
+        let shown = self.nav.shown();
+        let cursor = self.nav.cursor;
+        let mut clicked = None;
+        let mut opened = false;
 
-        scroll.show_rows(ui, ROW_H, children.len(), |ui, range| {
+        scroll.show_rows(ui, ROW_H, items.len(), |ui, range| {
             ui.set_width(ui.available_width());
             for i in range {
-                let node = children[i];
+                let node = items[i];
                 let n = self.vfs.node(node);
-                let selected = i == self.nav.cursor;
-                let (rect, resp) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), ROW_H),
-                    egui::Sense::click(),
-                );
-                if selected {
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), egui::Sense::click());
+                self.draw_marks(ui, rect, i == cursor, Some(node) == shown);
+                if resp.hovered() && i != cursor {
                     ui.painter()
-                        .rect_filled(rect, 3.0, Color32::from_rgb(38, 79, 120));
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(rect, 3.0, Color32::from_gray(44));
+                        .rect_filled(rect, 3.0, Color32::from_white_alpha(12));
                 }
-                let icon = if n.is_dir() { "▸" } else { "▪" };
-                let colour = if n.is_dir() {
-                    Color32::from_rgb(220, 196, 130)
+                let (icon, colour) = if n.is_dir() {
+                    ("▸", Color32::from_rgb(226, 201, 133))
                 } else {
-                    Color32::from_gray(205)
+                    ("▪", Color32::from_gray(208))
                 };
                 ui.painter().text(
                     rect.left_center() + vec2(8.0, 0.0),
@@ -439,15 +635,265 @@ impl App {
                     colour,
                 );
                 if resp.clicked() {
-                    self.nav.cursor = i;
-                    self.remember_position();
+                    clicked = Some(i);
                 }
                 if resp.double_clicked() {
-                    self.nav.cursor = i;
-                    self.dispatch(Action::NavEnter, ui.ctx());
+                    clicked = Some(i);
+                    opened = true;
                 }
             }
         });
+        self.visible_thumbs.clear();
+        self.after_pane_click(clicked, opened);
+    }
+
+    fn draw_thumbs(&mut self, ui: &mut egui::Ui) {
+        let items = self.vfs.children(self.nav.level).to_vec();
+        let dpr = ui.ctx().pixels_per_point();
+        let side = self.cfg.thumb_px;
+        let cell = vec2(side + CELL_PAD * 2.0, side + LABEL_H + CELL_PAD * 2.0);
+        let cols = ((ui.available_width() / cell.x).floor() as usize).max(1);
+        let rows = items.len().div_ceil(cols);
+
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if let Some(row) = self.tree_scroll_to.take() {
+            let want =
+                (row / cols) as f32 * cell.y - ui.available_height() / 2.0 + cell.y / 2.0;
+            scroll = scroll.vertical_scroll_offset(want.max(0.0));
+        }
+
+        let shown = self.nav.shown();
+        let cursor = self.nav.cursor;
+        let mut visible = Vec::new();
+        let mut clicked = None;
+        let mut opened = false;
+
+        scroll.show_rows(ui, cell.y, rows, |ui, range| {
+            ui.set_width(ui.available_width());
+            for row in range {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for c in 0..cols {
+                        let i = row * cols + c;
+                        let Some(node) = items.get(i).copied() else {
+                            break;
+                        };
+                        visible.push(node);
+                        let (rect, resp) =
+                            ui.allocate_exact_size(cell, egui::Sense::click());
+                        self.draw_marks(
+                            ui,
+                            rect.shrink(2.0),
+                            i == cursor,
+                            Some(node) == shown,
+                        );
+
+                        let box_rect = Rect::from_min_size(
+                            rect.min + vec2(CELL_PAD, CELL_PAD),
+                            vec2(side, side),
+                        );
+                        if self.vfs.node(node).is_dir() {
+                            draw_folder_glyph(ui, box_rect);
+                        } else if let Some(tex) = self.thumb_texture(ui.ctx(), node, dpr) {
+                            let ts = tex.resolution_vec2();
+                            let k = (box_rect.width() / ts.x).min(box_rect.height() / ts.y);
+                            ui.painter().image(
+                                tex.id(),
+                                Rect::from_center_size(box_rect.center(), ts * k),
+                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_filled(
+                                box_rect,
+                                3.0,
+                                Color32::from_gray(34),
+                            );
+                        }
+
+                        let label = Rect::from_min_size(
+                            pos2(rect.left() + 3.0, box_rect.bottom() + 3.0),
+                            vec2(cell.x - 6.0, LABEL_H),
+                        );
+                        let galley = ui.painter().layout(
+                            self.vfs.node(node).name.clone(),
+                            egui::FontId::proportional(10.5),
+                            Color32::from_gray(198),
+                            label.width(),
+                        );
+                        ui.painter()
+                            .with_clip_rect(label)
+                            .galley(label.min, galley, Color32::WHITE);
+
+                        if resp.clicked() {
+                            clicked = Some(i);
+                        }
+                        if resp.double_clicked() {
+                            clicked = Some(i);
+                            opened = true;
+                        }
+                    }
+                });
+            }
+        });
+
+        self.visible_thumbs = visible;
+        self.after_pane_click(clicked, opened);
+    }
+
+    fn after_pane_click(&mut self, clicked: Option<usize>, opened: bool) {
+        if let Some(i) = clicked {
+            self.nav.cursor = i;
+        }
+        // A single click selects; it takes a double click (or Right) to display.
+        if opened {
+            self.pending.push(Action::NavEnter);
+        }
+    }
+
+    // ---- menu bar and toolbar ---------------------------------------------------
+
+    fn tool(&mut self, ui: &mut egui::Ui, label: &str, action: Action, tip: &str) {
+        let scope = self.scope();
+        let chords = self.keymap.chords_for(scope, action);
+        let hint = if chords.is_empty() {
+            tip.to_string()
+        } else {
+            format!("{tip}   [{}]", chords.join(" / "))
+        };
+        if ui
+            .add(egui::Button::new(RichText::new(label).size(13.0)).min_size(vec2(26.0, 22.0)))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            self.pending.push(action);
+        }
+    }
+
+    fn menu_item(&mut self, ui: &mut egui::Ui, label: &str, action: Action) {
+        let scope = self.scope();
+        let chords = self.keymap.chords_for(scope, action);
+        let text = if chords.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label}\t{}", chords[0])
+        };
+        if ui.button(text).clicked() {
+            self.pending.push(action);
+        }
+    }
+
+    fn draw_topbar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            egui::menu::MenuButton::new("File").ui(ui, |ui| {
+                self.menu_item(ui, "Open folder…", Action::OpenFolder);
+                self.menu_item(ui, "Refresh", Action::NavRefresh);
+                ui.separator();
+                if ui.button("Open config folder").clicked() {
+                    open_externally(&self.config_dir);
+                }
+                if ui.button("Reveal current page").clicked()
+                    && let Some(n) = self.nav.shown()
+                {
+                    reveal(&self.vfs.path(n));
+                }
+                ui.separator();
+                self.menu_item(ui, "Quit", Action::Quit);
+            });
+            egui::menu::MenuButton::new("View").ui(ui, |ui| {
+                self.menu_item(ui, "Fit window", Action::FitWindow);
+                self.menu_item(ui, "Fit width", Action::FitWidth);
+                self.menu_item(ui, "Fit height", Action::FitHeight);
+                self.menu_item(ui, "Actual size", Action::FitActual);
+                ui.separator();
+                self.menu_item(ui, "Rotate clockwise", Action::RotateCw);
+                self.menu_item(ui, "Rotate anticlockwise", Action::RotateCcw);
+                ui.separator();
+                self.menu_item(ui, "Side pane", Action::ToggleTree);
+                self.menu_item(ui, "Thumbnails / list", Action::ToggleThumbs);
+                self.menu_item(ui, "Timings overlay", Action::ToggleHud);
+                self.menu_item(ui, "Full screen", Action::ToggleFullscreen);
+            });
+            egui::menu::MenuButton::new("Go").ui(ui, |ui| {
+                self.menu_item(ui, "Next page", Action::PageNext);
+                self.menu_item(ui, "Previous page", Action::PagePrev);
+                ui.separator();
+                self.menu_item(ui, "First page", Action::PageFirst);
+                self.menu_item(ui, "Last page", Action::PageLast);
+                ui.separator();
+                self.menu_item(ui, "Next folder", Action::FolderNext);
+                self.menu_item(ui, "Previous folder", Action::FolderPrev);
+                self.menu_item(ui, "Up one level", Action::NavUp);
+            });
+            egui::menu::MenuButton::new("Help").ui(ui, |ui| {
+                self.menu_item(ui, "Keyboard shortcuts", Action::ToggleHelp);
+            });
+        });
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            self.tool(ui, "☰", Action::ToggleTree, "Side pane");
+            self.tool(ui, "▦", Action::ToggleThumbs, "Thumbnails or list");
+            ui.separator();
+            self.tool(ui, "⏮", Action::PageFirst, "First page");
+            self.tool(ui, "◀", Action::PagePrev, "Previous page");
+            self.tool(ui, "▶", Action::PageNext, "Next page");
+            self.tool(ui, "⏭", Action::PageLast, "Last page");
+            ui.separator();
+            self.tool(ui, "↰", Action::FolderPrev, "Previous folder");
+            self.tool(ui, "↱", Action::FolderNext, "Next folder");
+            self.tool(ui, "↑", Action::NavUp, "Up one level");
+            ui.separator();
+            self.tool(ui, "⛶", Action::FitWindow, "Fit window");
+            self.tool(ui, "↔", Action::FitWidth, "Fit width");
+            self.tool(ui, "1:1", Action::FitActual, "Actual size");
+            self.tool(ui, "＋", Action::ZoomIn, "Zoom in");
+            self.tool(ui, "－", Action::ZoomOut, "Zoom out");
+            self.tool(ui, "↻", Action::RotateCw, "Rotate");
+            ui.separator();
+            self.tool(ui, "⟳", Action::NavRefresh, "Reload this folder");
+            self.tool(ui, "?", Action::ToggleHelp, "Keyboard shortcuts");
+        });
+    }
+
+    fn draw_help(&mut self, ctx: &egui::Context) {
+        if !self.show_help {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut open)
+            .default_width(460.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Edit {} to change any of these.",
+                        self.config_dir.join("keymap.toml").display()
+                    ))
+                    .size(11.5)
+                    .color(Color32::from_gray(160)),
+                );
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                    for (title, scope) in [
+                        ("Side pane", Scope::Browse),
+                        ("Viewer", Scope::View),
+                        ("Anywhere", Scope::Global),
+                    ] {
+                        ui.heading(RichText::new(title).size(14.0));
+                        egui::Grid::new(title).num_columns(2).striped(true).show(ui, |ui| {
+                            for (chord, action) in self.keymap.bindings(scope) {
+                                ui.label(RichText::new(chord).monospace());
+                                ui.label(action);
+                                ui.end_row();
+                            }
+                        });
+                        ui.add_space(8.0);
+                    }
+                });
+            });
+        self.show_help = open;
     }
 
     fn draw_viewer(&mut self, ui: &mut egui::Ui, max_side: u32) {
@@ -459,15 +905,17 @@ impl App {
         );
         ui.painter().rect_filled(rect, 0.0, Color32::from_gray(16));
 
-        let Some(node) = self.nav.current(&self.vfs) else {
-            self.centre_text(ui, rect, "empty folder");
+        let Some(node) = self.nav.shown() else {
+            let hint = match self.nav.current(&self.vfs) {
+                Some(n) if self.vfs.node(n).is_dir() => {
+                    format!("{}\n\npress Right to open the folder", self.vfs.node(n).name)
+                }
+                Some(n) => format!("{}\n\npress Right to show it", self.vfs.node(n).name),
+                None => "empty folder".into(),
+            };
+            self.centre_text(ui, rect, &hint);
             return;
         };
-        if self.vfs.node(node).is_dir() {
-            let name = self.vfs.node(node).name.clone();
-            self.centre_text(ui, rect, &format!("{name}\n\npress Right to open"));
-            return;
-        }
         if let Some(err) = self.failed.get(&node.0) {
             let err = err.clone();
             self.centre_text(ui, rect, &format!("cannot show this page\n{err}"));
@@ -529,20 +977,25 @@ impl App {
         );
     }
 
-    fn status_line(&self) -> String {
-        let crumbs = self.nav.breadcrumb(&self.vfs).join(" / ");
-        let mut parts = vec![crumbs];
+    /// Region 1 of the reference layout: where you are on top, what you are looking
+    /// at underneath.
+    fn status_lines(&self) -> (String, String) {
+        let here = self.nav.shown().or_else(|| self.nav.current(&self.vfs));
+        let top = match here {
+            Some(n) => self.vfs.path(n).display().to_string(),
+            None => self.nav.breadcrumb(&self.vfs).join(" / "),
+        };
+
+        let mut parts: Vec<String> = vec![];
         if let Some((p, n)) = self.nav.page_position(&self.vfs) {
             parts.push(format!("page {p}/{n}"));
         }
-        if let Some(node) = self.nav.current(&self.vfs) {
+        if let Some(node) = self.nav.shown() {
             let n = self.vfs.node(node);
-            if n.is_image() {
-                if let Some((w, h)) = self.src_dims.get(&node.0) {
-                    parts.push(format!("{w}×{h}"));
-                }
-                parts.push(format!("{:.0} KB", n.size as f64 / 1024.0));
+            if let Some((w, h)) = self.src_dims.get(&node.0) {
+                parts.push(format!("{w}×{h}"));
             }
+            parts.push(format!("{:.0} KB", n.size as f64 / 1024.0));
         }
         parts.push(self.fit.label().into());
         if self.zoom != 1.0 {
@@ -551,7 +1004,17 @@ impl App {
         if self.rot != 0 {
             parts.push(format!("{}°", self.rot as u32 * 90));
         }
-        parts.join("   ·   ")
+        let sel = self
+            .nav
+            .current(&self.vfs)
+            .map(|n| self.vfs.node(n).name.clone())
+            .unwrap_or_default();
+        if self.nav.shown().map(|n| self.vfs.node(n).name.clone()) != Some(sel.clone())
+            && !sel.is_empty()
+        {
+            parts.push(format!("selected: {sel}"));
+        }
+        (top, parts.join("   ·   "))
     }
 
     fn draw_toast(&self, ui: &egui::Ui, rect: Rect) {
@@ -733,15 +1196,31 @@ impl eframe::App for App {
         let max_side = ui.ctx().input(|i| i.max_texture_side).max(2048) as u32;
 
         // egui 0.38 merged SidePanel and TopBottomPanel into one `Panel`.
+        if self.show_toolbar {
+            egui::Panel::top("topbar").show(ui, |ui| self.draw_topbar(ui));
+        }
+
         egui::Panel::bottom("status")
-            .exact_size(26.0)
+            .exact_size(42.0)
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
+                let (top, detail) = self.status_lines();
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(self.status_line())
-                            .size(11.5)
-                            .color(Color32::from_gray(185)),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(top).size(11.0).color(Color32::from_gray(140)),
+                        )
+                        .truncate(),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(detail).size(11.5).color(Color32::from_gray(200)),
+                        )
+                        .truncate(),
                     );
                 });
             });
@@ -758,17 +1237,27 @@ impl eframe::App for App {
         }
 
         if self.show_tree {
-            egui::Panel::left("tree")
+            let w = match self.pane_view {
+                PaneView::List => 260.0,
+                PaneView::Thumbs => self.cfg.thumb_px * 2.0 + 44.0,
+            };
+            egui::Panel::left("pane")
                 .resizable(true)
-                .default_size(260.0)
-                .size_range(140.0..=560.0)
-                .show(ui, |ui| self.draw_tree(ui));
+                .default_size(w)
+                .size_range(120.0..=720.0)
+                .show(ui, |ui| self.draw_sidebar(ui));
         }
 
         let rect = ui.available_rect_before_wrap();
         self.draw_viewer(ui, max_side);
         self.draw_hud(ui, rect);
         self.draw_toast(ui, rect);
+
+        let ctx = ui.ctx().clone();
+        self.draw_help(&ctx);
+        for action in std::mem::take(&mut self.pending) {
+            self.dispatch(action, &ctx);
+        }
     }
 
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
