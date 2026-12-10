@@ -179,14 +179,18 @@ mod tests {
         (td, paths)
     }
 
-    fn collect(pool: &Pool, want: usize) -> Vec<Done> {
+    fn collect_until(pool: &Pool, enough: impl Fn(&[Done]) -> bool) -> Vec<Done> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut got = vec![];
-        while got.len() < want && Instant::now() < deadline {
+        while !enough(&got) && Instant::now() < deadline {
             got.extend(pool.drain());
             std::thread::yield_now();
         }
         got
+    }
+
+    fn collect(pool: &Pool, want: usize) -> Vec<Done> {
+        collect_until(pool, |got| got.len() >= want)
     }
 
     #[test]
@@ -267,7 +271,12 @@ mod tests {
         pool.submit((0..30).map(|i| job(i, 100 + i as u32)).collect());
         // The cursor jumped: only these matter now.
         pool.submit(vec![job(35, 0), job(36, 1)]);
-        let done = collect(&pool, 2);
+        // Waiting for "two results" would be wrong: one of them can be the stale job
+        // that was already in flight when the queue was replaced. Wait for the two
+        // that matter.
+        let done = collect_until(&pool, |got| {
+            got.iter().any(|d| d.key.id == 35) && got.iter().any(|d| d.key.id == 36)
+        });
         let ids: Vec<u32> = done.iter().map(|d| d.key.id).collect();
         assert!(ids.contains(&35) && ids.contains(&36), "{ids:?}");
         // At most one stale job (already in flight) may come through.
